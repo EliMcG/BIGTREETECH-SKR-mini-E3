@@ -19,6 +19,7 @@ import { FontRegistry } from './fontScan';
 import { PROJECT_EXT, ProjectStore } from './projectStore';
 import { parseDesign } from '../core/design';
 import { validateTool } from '../core/tools';
+import { defaultMachines, validateMachine } from '../core/machine';
 
 export function projectsDirFromEnv(appRoot: string): string {
   return path.resolve(process.env.CNC_PROJECTS_DIR || path.join(appRoot, 'projects'));
@@ -125,6 +126,17 @@ export function studioPlugin(): Plugin {
               if (!Array.isArray(tools)) return sendJson(res, 400, { error: 'expected a list of tools' });
               for (const t of tools) { const e = validateTool(t); if (e.length) return sendJson(res, 400, { error: `${t?.name ?? 'tool'}: ${e[0]}` }); }
               fs.writeFileSync(f, JSON.stringify(tools, null, 2));
+              return sendJson(res, 200, { ok: true });
+            }
+          }
+          if (url.pathname === '/api/machines') {
+            const f = path.join(store.dir, 'machines.json');
+            if (req.method === 'GET') return sendJson(res, 200, fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : defaultMachines());
+            if (req.method === 'PUT') {
+              const list = JSON.parse(await readBody(req));
+              if (!Array.isArray(list) || !list.length) return sendJson(res, 400, { error: 'expected a non-empty list of machines' });
+              for (const m of list) { const e = validateMachine(m); if (e.length) return sendJson(res, 400, { error: `${m?.name ?? 'machine'}: ${e[0]}` }); }
+              fs.writeFileSync(f, JSON.stringify(list, null, 2));
               return sendJson(res, 200, { ok: true });
             }
           }

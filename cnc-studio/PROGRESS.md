@@ -9,12 +9,14 @@ Read this first when picking the project up in a new session.
 | 1 | App shell, stock setup, vector drawing (rect / circle / polygon / line / bezier), text from fonts, image paste + trace, JSON save/load + file watch | ✅ done |
 | 2 | Sign toolpaths: profile (in/out/on, tabs, ramps), pocket, V-carve, drill; tool library with feeds/speeds; GRBL G-code (G20 G90); 2D/3D preview with material removal; safety checks that block export; run-time estimate; G-code parse-back verification; test sign for scrap | ✅ done (waiting for the user's scrap test) |
 | 3 | 3D relief modelling: closed vector → component (Round / Angled / Flat, start angle, height limit / scale-to-height), Add / Subtract / Merge-highest, smoothing, grayscale height-map import, shaded 3D preview | ✅ done |
-| 4 | 3D roughing (flat end mill, stock allowance) + finishing (ball nose, raster 0/90°, stepover) + simulation; test relief for foam | ⏭ next |
-| 5 | MCP server for the Claude desktop app (create/open project, stock, text, shapes/borders, trace, relief components, toolpaths, safety checks, preview, export G-code), live in the app; connection instructions; end-to-end test | |
+| 4 | 3D roughing (flat end mill, stock allowance) + finishing (ball nose, raster 0/90°, stepover) + simulation; test relief for foam | ✅ done (+ machine profiles, tool library) |
+| 5 | MCP server for the Claude desktop app (create/open project, stock, text, shapes/borders, trace, relief components, toolpaths, safety checks, preview, export G-code), live in the app; connection instructions; end-to-end test | ⏭ next |
 
 ## Machine facts (from the user)
 
-* Genmitsu PROVerXL 6050 Plus, GRBL, 300 W spindle. S range assumed 0–10000 ($30). **Confirm $30 with the user before Stage 2 G-code goes to the machine.**
+* Genmitsu PROVerXL 6050 Plus, GRBL, 300 W spindle. **No spindle speed control** (user, session 1): the machine profile uses `spindle: 'manual'`, so the G-code pauses with M0 and an instruction to set ~RPM by hand.
+* The user has **many bits of various sizes** (tool library + New tool + Suggest feeds) and will use **1–2 more CNC machines** (machine profiles in projects/machines.json, chosen per design).
+* The shop PC runs **Linux**.
 * Work area 23.62 × 19.69 × 4.53 in. Everything in inches.
 * Bits: 1/4" flat end mill, 1/8" flat end mill, 1/8" ball nose, 60° and 90° V-bits.
 * Zero: X0Y0 lower-left of stock, Z0 top of stock by default. Selectable in the app (`stock.zeroXY` / `zeroZ`), applied only at G-code export (`src/core/zero.ts`).
@@ -53,18 +55,28 @@ Read this first when picking the project up in a new session.
 * Example: `examples/relief-demo.cnc.json` (pillow plaque + domed star + raised ring + subtracted dimples + smoothing).
 * Not yet: Node-side PNG decoding of heightmap components (needed by the Stage 5 MCP server; will add `pngjs`).
 
+## Stage 4 design (src/core/cam/relief3d.ts, machines, tools)
+
+* Target surface S = relief height − depth (≤ 0). Roughing: T = maxDisc(S, r + allowance) + allowance (exact disc max filter via per-row sliding-window max, tested against brute force). Z levels: mask T ≤ z → `maskToRegion` (crack tracing) → shrink by ½ cell → `clearLevels` (the shared pocket engine) at that level.
+* Finishing: raster X / Y / both at stepover. **Drop cutter at the exact XY position** (LUT on d² for the tool shape) → 3D RDP 0.0005" → zigzag with stay-down drop-cutter links. Optional boundary = selected closed vectors.
+* The simulator now stamps the tool at exact XY (no snapping to the nearest cell). That removed a false 0.004" "gouge" on 45° slopes and made every sim-based test stricter.
+* Machines: `src/core/machine.ts` (`MachineProfile`, `machineOf(d)`), `/api/machines` (projects/machines.json), `machinesDialog.ts`. G-code spindle modes: pwm `S M3` + G4, onoff `M3` + G4 (speed in a comment), manual `M0` with "START THE SPINDLE BY HAND at about N RPM". The verifier accepts M0 as the spindle start for manual machines.
+* Tools: `suggestFeeds()` (chip-load table by diameter × material factor, feed clamped 10–120 in/min, stepdown = diameter × material depth factor), `makeTool()`. UI: + New tool, Add from library, Save to library, Suggest feeds.
+* Examples: `examples/foam-relief.cnc.json` + `TEST-RELIEF.md` (6×4×1 XPS, 0.45" model, 8 + 24 min).
+
 ## Testing
 
 * `npm test`: 92 unit tests (the 63 from Stage 1 plus CAM, the test-sign example and a V-carve close-up render; see below). Stage 1 covers: (units parsing, path parse/serialize, exact shape dimensions/areas, borders incl. true offset of double borders, text height/alignment/kerning/multiline, tracing accuracy, design validation, machine zero, font scanning).
 * `npm run test:ui`: `scripts/ui-smoke.mjs` starts the app on a temp projects folder and drives headless Chromium. It draws rect / circle / line / bezier / text, types "4 1/2" into width, drags, undo/redo, checks autosave on disk, makes an outside edit to the file (must reload), writes a broken file (must be rejected with a message), pastes an image and traces it (checks shape count and inches), and opens the 3D view. Screenshots go to `test-output/`.
 * Stage 2 tests (`tests/cam.test.ts`, `tests/example.test.ts`): exact profile offsets, tab size/height via simulation, ramp slope, pocket full coverage / no gouge / islands, V-carve vs ideal surface (gouge < grid size), clearance-tool split into a second file, real text V-carve, drill pecks, G-code round trip and tamper detection, zero shifting, every blocking check, run-time maths, and the full test sign (layout, checks, 2 verified files, simulated depths).
 * Stage 3 tests (`tests/relief.test.ts`): distance transform exactness, hemisphere/cone/plateau profiles against exact formulas, 30° start angle top height and edge slope, limit/scale/base, wide-vs-thin heights, add/subtract/merge semantics, smoothing (blends the step, leaves far areas alone), heightmap linearity + invert, file round trip/validation, too-tall warning, relief demo features, exact outline distance vs pixel EDT.
-* The UI smoke test also covers Stage 3 (open relief demo, model height, 3D screenshot, Make 3D shape) and Stage 2: creating a cut-out through the UI, opening the test sign, all checks passing, 3D simulation, export (files on disk), and a too-deep cut blocking export.
+* Stage 4 tests (`tests/relief3d.test.ts` + spindle/feeds tests in `cam.test.ts`): disc max filter vs brute force; finishing on a dome never gouges (< 0.0015") and is within 0.012" wherever the ball can reach; both directions ≤ one direction; roughing never cuts into the allowance and lands exactly on target + allowance on flat background; rough + finish verifies; boundary limits; no-model error; foam example (checks, 2 verified files with the manual-spindle pause, < 1 h, gouge < 0.0015"); spindle modes; feeds suggestion.
+* The UI smoke test also covers Stage 4 (foam relief checks / simulation / export with the M0 pause, + New tool → library, second machine profile, 2D refit after a 3D open) and Stage 3 (open relief demo, model height, 3D screenshot, Make 3D shape) and Stage 2: creating a cut-out through the UI, opening the test sign, all checks passing, 3D simulation, export (files on disk), and a too-deep cut blocking export.
 * In the cloud sandbox Playwright must use `executablePath: '/opt/pw-browsers/chromium'` (the script does this automatically).
 
 ## Known limits / to do later
 
-* **Ask the user for the `$30` value** (spindle max) and the real flute length of the 1/4" end mill. The defaults assume 10000 and 1.0".
+* Still to confirm with the user: the real flute length of the 1/4" end mill (default 1.0").
 * V-carve spine leaves a ridge ≤ 0.017" (60° bit) along stroke centres. Invisible in wood. Could add a true medial-axis pass later.
 * Pocket uses offset loops only (no raster). Open lines can't be ramped (they plunge).
 
@@ -77,3 +89,4 @@ Read this first when picking the project up in a new session.
 * **Session 1 (2026-11-27):** Plan agreed. Stage 1 built and tested: 63 unit tests + 20 UI checks pass. Bugs found and fixed by the tests: double-scalloped-border inner line wasn't a true offset; centred text was off by 0.07" (now aligns on the visible letters); trace corners were half a pixel off (added line-fit refinement); the textarea didn't show its text; bundled font weights were mis-grouped; font scan sped up 16× (a big Windows font folder would have taken ~15 s).
 * **Session 1, continued:** Stage 2 built and tested: 92 unit tests + 26 UI checks pass. Found and fixed: the 1/4" bit's default flute length (0.75") was too short to cut through 3/4" stock (now 1.0"; ask the user to measure); the G-code verifier's rounding didn't mirror the writer; V-carve made 3000+ fragments with a lift + plunge each (1 h 32 min). Fixed with a noise margin and safe stay-down linking (about 12 min).
 * **Session 1, continued:** Stage 3 built and tested: 111 unit tests + 28 UI checks. Found and fixed: Escape didn't close dialogs unless they had focus; thin relief shapes had pixel-step jaggies (now exact outline distance + averaged display mesh); stale "Writing G-code…" status.
+* **Session 1, continued:** Stage 4 + machines + tool library built and tested: 127 unit tests + 35 UI checks. Found and fixed: the foam relief was too tall for the 1/8" ball nose's flutes (the check caught it); the simulator's cell snapping gave false gouges on steep slopes; the 2D view lost its zoom when a project was opened in the 3D view.

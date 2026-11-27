@@ -1,7 +1,8 @@
 /** Top bar, tool palette, right-hand panels and status bar. */
 import type { BorderStyle, BorderVector, Design, Stock, TextAlign, Vector, ZeroXY } from '../core/design';
 import { newId } from '../core/design';
-import { PROVERXL_6050_PLUS } from '../core/machine';
+import { machineOf } from '../core/machine';
+import { machinesCached, machinesDialog, useMachine } from './machinesDialog';
 import { convertToPath, resizeVector, translateVector } from '../core/shapes';
 import { formatLength } from '../core/units';
 import type { DesignCanvas } from './canvas';
@@ -92,13 +93,17 @@ function updateStock(patch: Partial<Stock>): void {
 
 function stockSection(d: Design, canvas: DesignCanvas): HTMLElement {
   const s = d.stock;
-  const m = PROVERXL_6050_PLUS;
+  const m = machineOf(d);
   const warn: string[] = [];
   if (s.width > m.workX) warn.push(`Width is more than the machine's X travel (${m.workX}").`);
   if (s.height > m.workY) warn.push(`Height is more than the machine's Y travel (${m.workY}").`);
   if (s.thickness > m.workZ) warn.push(`Thickness is more than the machine's Z travel (${m.workZ}").`);
+  const machines = machinesCached();
+  const machineOpts: [string, string][] = machines.map((x) => [x.id, x.name]);
+  if (!machines.some((x) => x.id === m.id)) machineOpts.unshift([m.id, m.name + ' (from file)']);
   return section(
     'Stock (material)',
+    row('Machine', select(m.id, machineOpts, (id) => { const mm = machines.find((x) => x.id === id); if (mm) useMachine(mm); }), button('⚙', () => void machinesDialog(), { title: 'Add or edit machines', class: 'icon' })),
     row('Width X', keyed(lengthInput(s.width, (v) => { updateStock({ width: v }); canvas.fit(); }, { min: 0.01 }), 'sw')),
     row('Height Y', keyed(lengthInput(s.height, (v) => { updateStock({ height: v }); canvas.fit(); }, { min: 0.01 }), 'sh')),
     row('Thickness', keyed(lengthInput(s.thickness, (v) => updateStock({ thickness: v }), { min: 0.01 }), 'st')),

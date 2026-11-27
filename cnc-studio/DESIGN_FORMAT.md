@@ -51,6 +51,7 @@ Files live in the projects folder (default `cnc-studio/projects/`; set the
 | `tools` | cutting tools available to this design |
 | `toolpaths` | machining operations, cut in list order |
 | `cam` | machining settings (safe height etc.) |
+| `machine` | the machine this design will be cut on (a copy of a profile from `projects/machines.json`) |
 
 A hand-written file only needs `stock`. Every other field gets a default when
 the file is loaded.
@@ -279,6 +280,40 @@ Carves each shape so its depth at every point = distance to the outline ÷ tan(h
 Drills straight down at the centre of each selected shape, pulling out every `peck`
 inches to clear chips (0 = one go). The hole comes out the size of the bit.
 
+### `rough3d`: 3D roughing of the relief
+```json
+{ "id": "tp-rough", "name": "3D rough", "type": "rough3d", "toolId": "em-250", "vectorIds": [],
+  "allowance": 0.02, "stepdown": 0.15, "stepover": 0.45 }
+```
+Removes the bulk of the material in flat layers (`stepdown` apart) with a flat
+end mill, never closer than `allowance` to the model. `vectorIds` = optional
+boundary shapes (empty = the whole model).
+
+### `finish3d`: 3D finishing of the relief
+```json
+{ "id": "tp-finish", "name": "3D finish", "type": "finish3d", "toolId": "bn-125", "vectorIds": [],
+  "stepover": 0.12, "direction": "x" }
+```
+Raster passes with a ball nose. At every point the bit is lowered until it just
+touches the model ("drop cutter"), so it can never cut below it. `stepover` is a
+fraction of the bit diameter. `direction`: `x` (0°), `y` (90°), or `both`
+(0° then 90°, smoothest).
+
+## `machine`
+```json
+"machine": { "id": "proverxl-6050-plus", "name": "Genmitsu PROVerXL 6050 Plus",
+  "workX": 23.62, "workY": 19.69, "workZ": 4.53, "controller": "grbl",
+  "spindle": "manual", "spindleMaxRpm": 10000, "spindleMinRpm": 0, "rapidXY": 150, "rapidZ": 60 }
+```
+| field | meaning |
+|---|---|
+| `workX/Y/Z` | travel. Jobs bigger than this are blocked |
+| `spindle` | `manual` (speed set by hand: the G-code pauses with `M0` and says which speed to set and to switch it on), `onoff` (GRBL switches it with `M3`/`M5`, speed set by hand), `pwm` (GRBL sets the speed with `S`, up to `spindleMaxRpm`) |
+| `rapidXY/Z` | rapid speeds, only used for the time estimate |
+
+Your list of machines is kept in `projects/machines.json`. Pick one per project
+in **Design → Stock → Machine** (⚙ to add or edit machines).
+
 ## `cam`
 ```json
 "cam": { "safeZ": 0.2, "rapidXY": 150, "rapidZ": 60, "spindleDelay": 3 }
@@ -289,8 +324,9 @@ seconds to let the spindle spin up (G4 P).
 
 ## G-code output
 
-GRBL dialect: `G20 G90 G17 G94`, `S… M3`, `G0`/`G1` only (curves become short
-lines), `M5`, `M30`. GRBL can't change tools, so **each tool gets its own file**,
+GRBL dialect: `G20 G90 G17 G94`, `G0`/`G1` only (curves become short lines),
+`M30`. The spindle commands depend on `machine.spindle`: `S… M3`/`M5` (pwm),
+`M3`/`M5` (onoff), or an `M0` pause with instructions (manual). GRBL can't change tools, so **each tool gets its own file**,
 numbered in cutting order and saved to `projects/<project>-gcode/`. Coordinates
 are relative to the zero you chose in `stock`. Every file is read back and
 checked move by move against the toolpaths before it is saved.

@@ -11,6 +11,8 @@ import { selectionGeometry } from './regions';
 import { profileMoves } from './profile';
 import { pocketMoves } from './pocket';
 import { planVCarve, vcarveMoves, clearFlatMoves } from './vcarve';
+import { computeRelief, ReliefInputs, ReliefMap } from '../relief';
+import { finish3dMoves, rough3dMoves } from './relief3d';
 
 export interface Op {
   toolpathId: string;
@@ -35,7 +37,7 @@ export function findTool(d: Design, id: string | undefined): Tool | undefined {
   return d.tools.find((t) => t.id === id);
 }
 
-export function generateToolpath(d: Design, tp: Toolpath, fonts?: FontProvider): ToolpathResult {
+export function generateToolpath(d: Design, tp: Toolpath, fonts?: FontProvider, relief?: () => ReliefMap | null): ToolpathResult {
   const res: ToolpathResult = { toolpath: tp, ops: [], warnings: [], errors: [] };
   const cam = { ...defaultCam(), ...(d.cam ?? {}) };
   const tool = findTool(d, tp.toolId);
@@ -43,7 +45,8 @@ export function generateToolpath(d: Design, tp: Toolpath, fonts?: FontProvider):
     res.errors.push(`Tool "${tp.toolId}" is not in the tool list.`);
     return res;
   }
-  if (!tp.vectorIds.length) {
+  const is3d = tp.type === 'rough3d' || tp.type === 'finish3d';
+  if (!tp.vectorIds.length && !is3d) {
     res.errors.push('No shapes are selected for this toolpath.');
     return res;
   }
@@ -56,6 +59,27 @@ export function generateToolpath(d: Design, tp: Toolpath, fonts?: FontProvider):
   const op = (b: MoveBuilder, t: Tool, targetZ: number, region: Region, r = rpm): Op => ({ toolpathId: tp.id, toolpathName: tp.name, tool: t, rpm: r, moves: b.moves, region, targetZ });
 
   switch (tp.type) {
+    case 'rough3d':
+    case 'finish3d': {
+      const map = relief?.() ?? null;
+      if (!map || map.max <= 0) {
+        res.errors.push('There is no 3D model to machine. Add components in the 3D Relief tab.');
+        break;
+      }
+      const boundary = tp.vectorIds.length ? g.region : null;
+      if (tp.vectorIds.length && !g.region.length) res.warnings.push('The boundary shapes are not closed; machining the whole model.');
+      const b = mk();
+      if (tp.type === 'rough3d') {
+        const r = rough3dMoves(d, map, tp, tool, b, boundary);
+        res.warnings.push(...r.warnings);
+        res.ops.push(op(b, tool, r.deepest, g.region));
+      } else {
+        const stepover = Math.max(0.01, Math.min(0.9, tp.stepover ?? tool.stepover)) * tool.diameter;
+        res.warnings.push(...finish3dMoves(d, map, { stepover, direction: tp.direction ?? 'x' }, tool, b, boundary).warnings);
+        res.ops.push(op(b, tool, -(d.relief?.depth ?? map.max), g.region));
+      }
+      break;
+    }
     case 'profile': {
       if (tp.side !== 'on' && !g.region.length) {
         res.errors.push('Inside/outside profiles need closed shapes.');
@@ -157,6 +181,12 @@ export function generateToolpath(d: Design, tp: Toolpath, fonts?: FontProvider):
   return res;
 }
 
-export function generateAll(d: Design, fonts?: FontProvider): ToolpathResult[] {
-  return d.toolpaths.filter((tp) => tp.enabled !== false).map((tp) => generateToolpath(d, tp, fonts));
+export function generateAll(d: Design, fonts?: FontProvider, reliefInputs?: ReliefInputs): ToolpathResult[] {
+  // the relief model is built once, and only if a 3D toolpath needs it
+  let map: ReliefMap | null | undefined;
+  const relief = () => {
+    if (map === undefined) map = d.components.length ? computeRelief(d, { fonts, ...reliefInputs }).map : null;
+    return map;
+  };
+  return d.toolpaths.filter((tp) => tp.enabled !== false).map((tp) => generateToolpath(d, tp, fonts, relief));
 }

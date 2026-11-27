@@ -7,7 +7,7 @@
  * (The machine zero you choose in stock.zeroXY / zeroZ only changes the
  * G-code offsets at export time; the design itself never moves.)
  */
-import { PROVERXL_6050_PLUS } from './machine';
+import { MachineProfile, machineOf, validateMachine, PROVERXL_6050_PLUS } from './machine';
 import { Tool, cloneDefaultTools, validateTool } from './tools';
 import type { ReliefComponent, ReliefSettings } from './relief';
 import { validateComponent } from './relief';
@@ -209,7 +209,26 @@ export interface DrillToolpath extends ToolpathBase {
   peck?: number;
 }
 
-export type Toolpath = ProfileToolpath | PocketToolpath | VCarveToolpath | DrillToolpath;
+/** 3D roughing of the relief model (flat end mill, Z levels). vectorIds = optional boundary (empty = whole model). */
+export interface Rough3DToolpath extends ToolpathBase {
+  type: 'rough3d';
+  /** material left on the surface for the finishing pass, inches (default 0.02) */
+  allowance?: number;
+  stepdown?: number;
+  /** fraction of tool diameter */
+  stepover?: number;
+}
+
+/** 3D finishing of the relief model (ball nose raster). vectorIds = optional boundary (empty = whole model). */
+export interface Finish3DToolpath extends ToolpathBase {
+  type: 'finish3d';
+  /** fraction of tool diameter (default: the tool's stepover) */
+  stepover?: number;
+  /** raster along X (0°), Y (90°) or both */
+  direction?: 'x' | 'y' | 'both';
+}
+
+export type Toolpath = ProfileToolpath | PocketToolpath | VCarveToolpath | DrillToolpath | Rough3DToolpath | Finish3DToolpath;
 export type ToolpathType = Toolpath['type'];
 
 export interface CamSettings {
@@ -244,6 +263,8 @@ export interface Design {
   toolpaths: Toolpath[];
   /** machining settings (safe height etc.) */
   cam?: CamSettings;
+  /** the machine this design will be cut on (copy of a profile from machines.json) */
+  machine?: MachineProfile;
   /** free-form notes */
   notes?: string;
 }
@@ -265,6 +286,7 @@ export function createDesign(name = 'Untitled'): Design {
     tools: cloneDefaultTools(),
     toolpaths: [],
     cam: defaultCam(),
+    machine: { ...PROVERXL_6050_PLUS },
   };
 }
 
@@ -314,9 +336,9 @@ export function validateDesign(obj: unknown): ValidationIssue[] {
     }
     if (!ZERO_XY.includes(s.zeroXY as ZeroXY)) err('stock.zeroXY', `zeroXY must be one of ${ZERO_XY.join(', ')}`);
     if (s.zeroZ !== 'top' && s.zeroZ !== 'bottom') err('stock.zeroZ', 'zeroZ must be "top" or "bottom"');
-    const m = PROVERXL_6050_PLUS;
-    if (isNum(s.width) && s.width > m.workX) warn('stock.width', `stock width ${s.width}" is larger than machine X travel ${m.workX}"`);
-    if (isNum(s.height) && s.height > m.workY) warn('stock.height', `stock height ${s.height}" is larger than machine Y travel ${m.workY}"`);
+    const m = machineOf(d as any);
+    if (isNum(s.width) && s.width > m.workX) warn('stock.width', `stock width ${s.width}" is larger than the machine's X travel ${m.workX}"`);
+    if (isNum(s.height) && s.height > m.workY) warn('stock.height', `stock height ${s.height}" is larger than the machine's Y travel ${m.workY}"`);
     if (isNum(s.thickness) && s.thickness > m.workZ) warn('stock.thickness', `stock thickness ${s.thickness}" is more than machine Z travel ${m.workZ}"`);
   }
   for (const key of ['vectors', 'images', 'components', 'tools', 'toolpaths']) {
@@ -385,6 +407,7 @@ export function validateDesign(obj: unknown): ValidationIssue[] {
       for (const k of ['x', 'y', 'width', 'height']) if (!isNum(im?.[k])) err(`${p}.${k}`, `${k} must be a number`);
     });
   }
+  if (d.machine !== undefined) for (const m of validateMachine(d.machine)) err('machine', m);
   if (Array.isArray(d.components)) {
     const cids = new Set<string>();
     d.components.forEach((c: any, i: number) => {
@@ -417,14 +440,15 @@ export function validateDesign(obj: unknown): ValidationIssue[] {
       if (typeof tp.id !== 'string' || !tp.id) err(`${p}.id`, 'id is required');
       else if (tpIds.has(tp.id)) err(`${p}.id`, `duplicate toolpath id "${tp.id}"`);
       else tpIds.add(tp.id);
-      if (!['profile', 'pocket', 'vcarve', 'drill'].includes(tp.type)) err(`${p}.type`, 'type must be profile, pocket, vcarve or drill');
+      if (!['profile', 'pocket', 'vcarve', 'drill', 'rough3d', 'finish3d'].includes(tp.type)) err(`${p}.type`, 'type must be profile, pocket, vcarve, drill, rough3d or finish3d');
       if (!toolIds.has(tp.toolId)) err(`${p}.toolId`, `tool "${tp.toolId}" is not in this design's tool list`);
       if (tp.clearToolId !== undefined && !toolIds.has(tp.clearToolId)) err(`${p}.clearToolId`, `tool "${tp.clearToolId}" is not in the tool list`);
       if (!Array.isArray(tp.vectorIds)) err(`${p}.vectorIds`, 'vectorIds must be a list');
       else for (const vid of tp.vectorIds) if (!ids.has(vid)) warn(`${p}.vectorIds`, `vector "${vid}" no longer exists`);
-      if (tp.type !== 'vcarve' && !(isNum(tp.depth) && tp.depth > 0)) err(`${p}.depth`, 'depth must be a positive number (inches below the stock top)');
+      if (['profile', 'pocket', 'drill'].includes(tp.type) && !(isNum(tp.depth) && tp.depth > 0)) err(`${p}.depth`, 'depth must be a positive number (inches below the stock top)');
       if (tp.type === 'profile' && !['outside', 'inside', 'on'].includes(tp.side)) err(`${p}.side`, 'side must be outside, inside or on');
-      for (const k of ['stepdown', 'stepover', 'maxDepth', 'passDepth', 'peck', 'feed', 'plunge', 'rpm']) {
+      if (tp.type === 'finish3d' && tp.direction !== undefined && !['x', 'y', 'both'].includes(tp.direction)) err(`${p}.direction`, 'direction must be x, y or both');
+      for (const k of ['stepdown', 'stepover', 'maxDepth', 'passDepth', 'peck', 'feed', 'plunge', 'rpm', 'allowance']) {
         if (tp[k] !== undefined && !(isNum(tp[k]) && tp[k] >= 0)) err(`${p}.${k}`, `${k} must be a number >= 0`);
       }
     });

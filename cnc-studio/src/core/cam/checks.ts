@@ -9,7 +9,7 @@
  */
 import type { Design } from '../design';
 import { defaultCam } from '../design';
-import { PROVERXL_6050_PLUS, MachineProfile } from '../machine';
+import { MachineProfile, machineOf } from '../machine';
 import { maxCutDepth } from '../tools';
 import { toMachine } from '../zero';
 import { Region, difference, offset, regionArea, toPolys } from '../clip';
@@ -29,7 +29,7 @@ function significant(region: Region, minHalf = 0.01): Region {
   return offset(offset(region, -minHalf), minHalf);
 }
 
-export function runChecks(d: Design, results: ToolpathResult[], machine: MachineProfile = PROVERXL_6050_PLUS): CheckItem[] {
+export function runChecks(d: Design, results: ToolpathResult[], machine: MachineProfile = machineOf(d)): CheckItem[] {
   const items: CheckItem[] = [];
   const s = d.stock;
   const cam = { ...defaultCam(), ...(d.cam ?? {}) };
@@ -44,8 +44,8 @@ export function runChecks(d: Design, results: ToolpathResult[], machine: Machine
     for (const op of r.ops) {
       const t = op.tool;
       const rad = t.diameter / 2;
-      if (op.rpm > machine.spindleMaxRpm) add('error', `Spindle speed S${op.rpm} is above the machine maximum (${machine.spindleMaxRpm}).`, name);
-      if (op.rpm < 1000) add('warning', `Spindle speed S${op.rpm} is very low.`, name);
+      if (machine.spindle === 'pwm' && op.rpm > machine.spindleMaxRpm) add('error', `Spindle speed S${op.rpm} is above the machine maximum (${machine.spindleMaxRpm}).`, name);
+      if (machine.spindle === 'pwm' && op.rpm < 1000) add('warning', `Spindle speed S${op.rpm} is very low.`, name);
       let deepest = 0, outside = 0, partlyOff = 0;
       for (const m of op.moves) {
         const [mx, my, mz] = toMachine(s, m.x, m.y, m.z);
@@ -92,7 +92,7 @@ export function runChecks(d: Design, results: ToolpathResult[], machine: Machine
   // machine travel
   if (Number.isFinite(mxMin)) {
     const spanX = mxMax - mxMin, spanY = myMax - myMin, spanZ = mzMax - mzMin;
-    if (spanX > machine.workX + 1e-6) add('error', `The job is ${spanX.toFixed(2)}" wide in X but the machine travels only ${machine.workX}".`);
+    if (spanX > machine.workX + 1e-6) add('error', `The job is ${spanX.toFixed(2)}" wide in X but the ${machine.name} travels only ${machine.workX}".`);
     if (spanY > machine.workY + 1e-6) add('error', `The job is ${spanY.toFixed(2)}" deep in Y but the machine travels only ${machine.workY}".`);
     if (spanZ > machine.workZ + 1e-6) add('error', `The job needs ${spanZ.toFixed(2)}" of Z travel but the machine has ${machine.workZ}".`);
     if (s.thickness + cam.safeZ > machine.workZ) add('warning', `Stock (${s.thickness}") + safe height (${cam.safeZ}") is more than the Z travel; check the bit can clear the stock.`);

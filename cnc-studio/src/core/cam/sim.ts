@@ -37,33 +37,37 @@ export function toolProfile(t: Tool): (d: number) => number {
   return (d) => (d <= r ? Math.max(0, d - tipR) / tan : Infinity);
 }
 
-interface Stamp { di: Int32Array; dj: Int32Array; dz: Float32Array }
+/** Tool shape as a lookup table on squared distance (fast, no sqrt per cell). */
+interface Stamp { r: number; r2: number; lut: Float32Array; n: number }
 
-function makeStamp(hm: HeightMap, t: Tool): Stamp {
+function makeStamp(_hm: HeightMap, t: Tool): Stamp {
   const prof = toolProfile(t);
   const r = t.diameter / 2;
-  const n = Math.ceil(r / hm.cell);
-  const di: number[] = [], dj: number[] = [], dz: number[] = [];
-  for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
-    const d = Math.hypot(i * hm.cell, j * hm.cell);
-    const z = prof(d);
-    if (Number.isFinite(z)) { di.push(i); dj.push(j); dz.push(z); }
-  }
-  return { di: Int32Array.from(di), dj: Int32Array.from(dj), dz: Float32Array.from(dz) };
+  const n = 2048;
+  const lut = new Float32Array(n + 1);
+  for (let k = 0; k <= n; k++) lut[k] = prof(Math.sqrt((k / n) * r * r));
+  return { r, r2: r * r, lut, n };
 }
 
+/** Lower the surface under a tool whose tip is at exactly (x, y, z). */
 function stampAt(hm: HeightMap, s: Stamp, x: number, y: number, z: number): void {
-  const ci = Math.round((x - hm.x0) / hm.cell);
-  const cj = Math.round((y - hm.y0) / hm.cell);
-  // exact offset of the tool centre from the cell centre is ignored -> error <= cell/2 in XY
-  const { nx, ny } = hm;
+  const { nx, ny, cell } = hm;
+  const i0 = Math.max(0, Math.ceil((x - s.r - hm.x0) / cell)), i1 = Math.min(nx - 1, Math.floor((x + s.r - hm.x0) / cell));
+  const j0 = Math.max(0, Math.ceil((y - s.r - hm.y0) / cell)), j1 = Math.min(ny - 1, Math.floor((y + s.r - hm.y0) / cell));
   const floor = -hm.thickness;
-  for (let k = 0; k < s.di.length; k++) {
-    const i = ci + s.di[k], j = cj + s.dj[k];
-    if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
-    const v = Math.max(floor, z + s.dz[k]);
-    const idx = j * nx + i;
-    if (v < hm.z[idx]) hm.z[idx] = v;
+  for (let j = j0; j <= j1; j++) {
+    const dy = hm.y0 + j * cell - y;
+    for (let i = i0; i <= i1; i++) {
+      const dx = hm.x0 + i * cell - x;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > s.r2) continue;
+      const f = (d2 / s.r2) * s.n;
+      const k = Math.floor(f);
+      const dz = k >= s.n ? s.lut[s.n] : s.lut[k] + (s.lut[k + 1] - s.lut[k]) * (f - k);
+      const v = Math.max(floor, z + dz);
+      const idx = j * nx + i;
+      if (v < hm.z[idx]) hm.z[idx] = v;
+    }
   }
 }
 
@@ -71,7 +75,7 @@ function stampAt(hm: HeightMap, s: Stamp, x: number, y: number, z: number): void
 export function simulate(hm: HeightMap, moves: Move[], tool: Tool, onProgress?: (frac: number) => void): void {
   const st = makeStamp(hm, tool);
   let px = NaN, py = NaN, pz = Infinity;
-  const step = hm.cell * 0.7;
+  const step = hm.cell * 0.5;
   for (let mi = 0; mi < moves.length; mi++) {
     const m = moves[mi];
     if (!Number.isNaN(px) && (pz < 0 || m.z < 0)) {

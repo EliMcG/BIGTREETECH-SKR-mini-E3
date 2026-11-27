@@ -1,7 +1,8 @@
 /** Right-hand "Toolpaths" tab: create/edit toolpaths, tools, safety checks, simulate, export. */
-import type { Design, DrillToolpath, PocketToolpath, ProfileToolpath, Toolpath, VCarveToolpath } from '../core/design';
+import type { Design, DrillToolpath, Finish3DToolpath, PocketToolpath, ProfileToolpath, Rough3DToolpath, Toolpath, VCarveToolpath } from '../core/design';
 import { defaultCam, newId } from '../core/design';
-import { Tool, cloneDefaultTools, maxCutDepth } from '../core/tools';
+import { Material, Tool, ToolType, cloneDefaultTools, makeTool, maxCutDepth, suggestFeeds } from '../core/tools';
+import { machineOf } from '../core/machine';
 import { formatDuration } from '../core/cam/estimate';
 import { formatLength } from '../core/units';
 import { api } from './api';
@@ -27,7 +28,12 @@ function pickTool(d: Design, prefer: string[], type?: Tool['type']): string {
 export function addToolpath(type: Toolpath['type']): void {
   const d = store.state.design;
   const sel = store.state.selection.filter((id) => d.vectors.some((v) => v.id === id));
-  if (!sel.length) {
+  const is3d = type === 'rough3d' || type === 'finish3d';
+  if (is3d && !d.components.length) {
+    store.toast('Make a 3D model first (3D Relief tab).', 'warn');
+    return;
+  }
+  if (!sel.length && !is3d) {
     store.toast('First select the shapes to machine (Design tab or click them on the drawing), then add a toolpath.', 'warn');
     return;
   }
@@ -46,6 +52,12 @@ export function addToolpath(type: Toolpath['type']): void {
       break;
     case 'drill':
       tp = { ...base, type, name: `Drill ${n}`, toolId: pickTool(d, ['em-125'], 'flat'), depth: 0.25, peck: 0.1 } as DrillToolpath;
+      break;
+    case 'rough3d':
+      tp = { ...base, type, name: `3D rough ${n}`, toolId: pickTool(d, ['em-250'], 'flat'), allowance: 0.02 } as Rough3DToolpath;
+      break;
+    case 'finish3d':
+      tp = { ...base, type, name: `3D finish ${n}`, toolId: pickTool(d, ['bn-125'], 'ball'), direction: 'x' } as Finish3DToolpath;
       break;
   }
   store.commit((dd) => ({ ...dd, toolpaths: [...dd.toolpaths, tp] }));
@@ -131,6 +143,25 @@ function toolpathEditor(d: Design, tp: Toolpath): HTMLElement {
       h('div', { class: 'hint' }, 'Drills at the centre of each selected shape. The hole is the size of the bit.'),
     );
   }
+  if (tp.type === 'rough3d') {
+    parts.push(
+      row('Leave for finish', lengthInput(tp.allowance ?? 0.02, (v) => patchTp(tp.id, { allowance: v }), { min: 0, title: 'material left on the surface for the finishing pass' })),
+      row('Depth per pass', lengthInput(tp.stepdown ?? tool?.stepdown ?? 0.0625, (v) => patchTp(tp.id, { stepdown: v }), { min: 0.005 })),
+      row('Stepover %', numberInput(Math.round((tp.stepover ?? tool?.stepover ?? 0.4) * 100), (v) => patchTp(tp.id, { stepover: v / 100 }), { min: 5, max: 90 })),
+      h('div', { class: 'hint' }, tp.vectorIds.length ? 'Limited to the selected boundary shape(s).' : 'Covers the whole 3D model. Select a shape and press "Use selection" to limit it.'),
+    );
+  }
+  if (tp.type === 'finish3d') {
+    const so = tp.stepover ?? tool?.stepover ?? 0.1;
+    const r = (tool?.diameter ?? 0.125) / 2, s = so * (tool?.diameter ?? 0.125);
+    const scallop = tool?.type === 'ball' ? r - Math.sqrt(Math.max(0, r * r - (s / 2) ** 2)) : 0;
+    parts.push(
+      row('Stepover %', numberInput(Math.round(so * 100), (v) => patchTp(tp.id, { stepover: v / 100 }), { min: 2, max: 50 }), h('span', { class: 'dim' }, `${formatLength(s, 4)}"`)),
+      row('Direction', select(tp.direction ?? 'x', [['x', 'Along X (0°)'], ['y', 'Along Y (90°)'], ['both', 'Both (0° then 90°, smoothest)']], (v) => patchTp(tp.id, { direction: v } as any))),
+      tool?.type === 'ball' ? h('div', { class: 'hint' }, `Ridges between passes on flat areas: about ${formatLength(scallop, 4)}" high.`) : null,
+      h('div', { class: 'hint' }, tp.vectorIds.length ? 'Limited to the selected boundary shape(s).' : 'Covers the whole 3D model.'),
+    );
+  }
   if (tool) {
     parts.push(
       row('Feed (in/min)', numberInput(tp.feed ?? tool.feed, (v) => patchTp(tp.id, { feed: v === tool.feed ? undefined : v }), { min: 1, max: 400 })),
@@ -143,7 +174,75 @@ function toolpathEditor(d: Design, tp: Toolpath): HTMLElement {
   return h('div', { class: 'tp-edit' }, ...parts);
 }
 
+async function getLibrary(): Promise<Tool[]> {
+  try {
+    return (await api.getToolLibrary()) ?? cloneDefaultTools();
+  } catch {
+    return cloneDefaultTools();
+  }
+}
+
+async function saveToLibrary(tools: Tool[]): Promise<void> {
+  const lib = await getLibrary();
+  for (const t of tools) {
+    const i = lib.findIndex((x) => x.id === t.id);
+    if (i >= 0) lib[i] = { ...t };
+    else lib.push({ ...t });
+  }
+  await api.saveToolLibrary(lib);
+}
+
+const MATERIALS: [Material, string][] = [['softwood', 'Softwood (pine)'], ['hardwood', 'Hardwood (oak, maple)'], ['mdf', 'MDF / plywood'], ['plastic', 'Plastic / acrylic'], ['foam', 'Foam (XPS / EPS)']];
+
+function newToolDialog(): void {
+  let type: ToolType = 'flat';
+  let dia = 0.125, flutes = 2, angle = 60, flute = 0, material: Material = 'softwood', toLib = true;
+  const body = h('div', {});
+  const render = () => {
+    body.innerHTML = '';
+    const preview = makeTool('preview', type, dia, { flutes, angle, fluteLength: flute || undefined });
+    Object.assign(preview, suggestFeeds(preview, material));
+    body.append(
+      row('Type', select(type, [['flat', 'Flat end mill'], ['ball', 'Ball nose'], ['vbit', 'V-bit']], (v) => { type = v; render(); })),
+      row(type === 'vbit' ? 'Widest diameter' : 'Diameter', lengthInput(dia, (v) => { dia = v; render(); }, { min: 0.005, title: 'e.g. 1/8, 3/16, 6mm' })),
+      type === 'vbit' ? row('Angle °', numberInput(angle, (v) => { angle = v; render(); }, { min: 10, max: 170 })) : h('span'),
+      row('Flutes', numberInput(flutes, (v) => { flutes = v; render(); }, { min: 1, max: 8, integer: true })),
+      row('Flute length', lengthInput(flute || preview.fluteLength, (v) => { flute = v; render(); }, { min: 0.01, title: 'length of the cutting part; measure the bit' })),
+      row('Material', select(material, MATERIALS, (v) => { material = v; render(); })),
+      h('div', { class: 'hint' }, `Will be: ${preview.name}. Feed ${preview.feed} in/min, plunge ${preview.plunge}, ${formatLength(preview.stepdown, 4)}" per pass, at about ${preview.rpm} RPM.`),
+      row('Also save to my library', h('input', { type: 'checkbox', checked: toLib, onchange: (e: Event) => (toLib = (e.target as HTMLInputElement).checked) })),
+    );
+  };
+  render();
+  const dlg = modal('New tool', body, [
+    button('Cancel', () => dlg.close()),
+    button('Add tool', async () => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      await new Promise((r) => setTimeout(r, 0));
+      const t = makeTool(newId('tool'), type, dia, { flutes, angle, fluteLength: flute || undefined });
+      Object.assign(t, suggestFeeds(t, material));
+      store.commit((d) => ({ ...d, tools: [...d.tools, t] }));
+      tpUi.toolOpen = t.id;
+      if (toLib) {
+        try { await saveToLibrary([t]); } catch (e) { store.toast('Not saved to library: ' + (e as Error).message, 'warn'); }
+      }
+      dlg.close();
+    }, { class: 'primary' }),
+  ]);
+}
+
+async function addFromLibraryDialog(): Promise<void> {
+  const d = store.state.design;
+  const lib = (await getLibrary()).filter((t) => !d.tools.some((x) => x.id === t.id));
+  const list = h('div', { class: 'file-list' });
+  if (!lib.length) list.append(h('div', { class: 'hint' }, 'Every tool in your library is already in this project. Use "+ New tool" to add a bit.'));
+  const dlg = modal('Add from my tool library', list);
+  for (const t of lib) list.append(h('button', { class: 'file-item', onclick: () => { store.commit((dd) => ({ ...dd, tools: [...dd.tools, { ...t }] })); dlg.close(); } }, h('span', {}, t.name), h('span', { class: 'dim' }, `Ø${t.diameter}" · ${t.feed} in/min`)));
+}
+
 function toolEditor(d: Design, t: Tool): HTMLElement {
+  let material: Material = 'softwood';
+  const manual = machineOf(d).spindle !== 'pwm';
   const used = d.toolpaths.some((tp) => tp.toolId === t.id || (tp.type === 'vcarve' && tp.clearToolId === t.id));
   const nameIn = h('input', { type: 'text', value: t.name, onchange: (e: Event) => patchTool(t.id, { name: (e.target as HTMLInputElement).value || t.name }) });
   nameIn.addEventListener('keydown', (e) => e.stopPropagation());
@@ -155,15 +254,18 @@ function toolEditor(d: Design, t: Tool): HTMLElement {
     row('Diameter', lengthInput(t.diameter, (v) => patchTool(t.id, { diameter: v }), { min: 0.01 })),
     t.type === 'vbit' ? row('Angle °', numberInput(t.angle ?? 60, (v) => patchTool(t.id, { angle: v }), { min: 10, max: 170 })) : null,
     row('Flute length', lengthInput(t.fluteLength, (v) => patchTool(t.id, { fluteLength: v }), { min: 0.01, title: 'Length of the cutting part. Measure your bit!' })),
-    row('Spindle RPM', numberInput(t.rpm, (v) => patchTool(t.id, { rpm: v }), { min: 0, max: 30000, integer: true })),
+    row(manual ? 'RPM (set by hand)' : 'Spindle RPM', numberInput(t.rpm, (v) => patchTool(t.id, { rpm: v }), { min: 0, max: 30000, integer: true })),
+    row('Flutes', numberInput(t.flutes, (v) => patchTool(t.id, { flutes: v }), { min: 1, max: 8, integer: true })),
     row('Feed (in/min)', numberInput(t.feed, (v) => patchTool(t.id, { feed: v }), { min: 1, max: 400 })),
     row('Plunge (in/min)', numberInput(t.plunge, (v) => patchTool(t.id, { plunge: v }), { min: 1, max: 200 })),
     row('Depth per pass', lengthInput(t.stepdown, (v) => patchTool(t.id, { stepdown: v }), { min: 0.005 })),
     row('Stepover %', numberInput(Math.round(t.stepover * 100), (v) => patchTool(t.id, { stepover: v / 100 }), { min: 5, max: 90 })),
     h('div', { class: 'hint' }, `Chip load ≈ ${(t.feed / Math.max(1, t.rpm * t.flutes)).toFixed(4)}"/tooth. Deepest cut: ${formatLength(maxCutDepth(t), 3)}".`),
+    row('Suggest for', select(material, MATERIALS, (v) => (material = v)), button('Suggest feeds', () => patchTool(t.id, suggestFeeds(t, material)), { title: 'Conservative feed / plunge / depth per pass for this bit, rpm and material' })),
     h(
       'div',
       { class: 'btns' },
+      button('Save to my library', async () => { try { await saveToLibrary([t]); store.toast(`${t.name} saved to your tool library.`); } catch (e) { store.toast((e as Error).message, 'error'); } }),
       button('Duplicate', () => {
         const c = { ...t, id: newId('tool'), name: t.name + ' copy' };
         store.commit((dd) => ({ ...dd, tools: [...dd.tools, c] }));
@@ -242,6 +344,13 @@ export function buildToolpathPanel(el: HTMLElement, onSimulate: () => void): () 
           button('V-carve', () => addToolpath('vcarve'), { disabled: !nSel }),
           button('Drill', () => addToolpath('drill'), { disabled: !nSel }),
         ),
+        h('div', { class: 'hint' }, d.components.length ? '3D model (3D Relief tab):' : 'Make a 3D model in the 3D Relief tab to machine it here.'),
+        h(
+          'div',
+          { class: 'btns' },
+          button('3D rough', () => addToolpath('rough3d'), { disabled: !d.components.length, title: 'Remove most material with a flat end mill, in layers' }),
+          button('3D finish', () => addToolpath('finish3d'), { disabled: !d.components.length, title: 'Smooth final surface with a ball nose' }),
+        ),
       ),
     );
     // list
@@ -312,10 +421,12 @@ export function buildToolpathPanel(el: HTMLElement, onSimulate: () => void): () 
         h(
           'div',
           { class: 'btns' },
-          button('Save as my default tools', async () => {
+          button('+ New tool', () => newToolDialog()),
+          button('Add from library', () => void addFromLibraryDialog()),
+          button('Save all to library', async () => {
             try {
-              await api.saveToolLibrary(d.tools);
-              store.toast('Saved. New projects will start with these tools.');
+              await saveToLibrary(d.tools);
+              store.toast('Saved. New projects start with your library.');
             } catch (e) {
               store.toast((e as Error).message, 'error');
             }

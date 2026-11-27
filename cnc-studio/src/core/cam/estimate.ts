@@ -1,5 +1,7 @@
 /** Run-time estimate from the move list. */
-import type { CamSettings } from '../design';
+import type { CamSettings, Design } from '../design';
+import { defaultCam } from '../design';
+import { machineOf } from '../machine';
 import type { Op } from './generate';
 
 /** Extra time for acceleration / deceleration on a hobby machine. */
@@ -31,4 +33,10 @@ export function formatDuration(sec: number): string {
   const m = Math.floor(s / 60), r = s % 60;
   if (m < 60) return `${m} min ${r} s`;
   return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** CAM settings for a design, with rapid speeds taken from its machine profile. */
+export function camFor(d: Design): CamSettings {
+  const m = machineOf(d);
+  return { ...defaultCam(), ...(d.cam ?? {}), rapidXY: m.rapidXY, rapidZ: m.rapidZ };
 }

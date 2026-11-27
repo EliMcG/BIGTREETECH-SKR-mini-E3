@@ -9,7 +9,7 @@ import { BBox, Vec2, bboxUnion, distToContour, pointInContours } from '../core/g
 import { PathCmd, flattenPath, serializePathData } from '../core/pathdata';
 import { resizeVector, translateVector } from '../core/shapes';
 import { formatLength } from '../core/units';
-import { PROVERXL_6050_PLUS } from '../core/machine';
+import { machineOf } from '../core/machine';
 import { geom } from './geomCache';
 import { store } from './store';
 import { fonts } from './fontsClient';
@@ -88,6 +88,7 @@ export class DesignCanvas {
     this.el.height = Math.max(1, Math.round(r.height * this.dpr));
     this.el.style.width = r.width + 'px';
     this.el.style.height = r.height + 'px';
+    if (this.pendingFit) this.fit();
     this.requestRender();
   }
   get w() {
@@ -103,7 +104,14 @@ export class DesignCanvas {
     return [(sx - this.ox) / this.scale, (this.oy - sy) / this.scale];
   }
   /** Zoom so the whole stock is visible. */
+  private pendingFit = false;
   fit(): void {
+    // while the 2D view is hidden it has no size; fit again once it's visible
+    if (this.w < 20 || this.h < 20) {
+      this.pendingFit = true;
+      return;
+    }
+    this.pendingFit = false;
     const s = store.state.design.stock;
     const pad = 50;
     this.scale = Math.max(2, Math.min((this.w - 2 * pad) / s.width, (this.h - 2 * pad) / s.height));
@@ -142,7 +150,7 @@ export class DesignCanvas {
     ctx.fillRect(0, 0, this.w, this.h);
 
     // machine travel (dashed) — assuming the stock's lower-left sits at the machine's lower-left
-    const m = PROVERXL_6050_PLUS;
+    const m = machineOf(design);
     const [mx0, my0] = this.toScreen([0, 0]);
     ctx.setLineDash([6, 6]);
     ctx.strokeStyle = col('--machine');

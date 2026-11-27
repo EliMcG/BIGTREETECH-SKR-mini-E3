@@ -31,6 +31,9 @@ export const api = {
   getToolLibrary: () => fetch('/api/tool-library').then((r) => j<import('../core/tools').Tool[] | null>(r)),
   saveToolLibrary: (tools: import('../core/tools').Tool[]) =>
     fetch('/api/tool-library', { method: 'PUT', body: JSON.stringify(tools) }).then((r) => j<{ ok: boolean }>(r)),
+  getMachines: () => fetch('/api/machines').then((r) => j<import('../core/machine').MachineProfile[]>(r)),
+  saveMachines: (list: import('../core/machine').MachineProfile[]) =>
+    fetch('/api/machines', { method: 'PUT', body: JSON.stringify(list) }).then((r) => j<{ ok: boolean }>(r)),
   listFonts: () => fetch('/api/fonts').then((r) => j<FontInfo[]>(r)),
   rescanFonts: () => fetch('/api/fonts/rescan', { method: 'POST' }).then((r) => j<FontInfo[]>(r)),
   fontBytes: (id: string) => fetch(`/api/font?id=${encodeURIComponent(id)}`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('font not found')))),

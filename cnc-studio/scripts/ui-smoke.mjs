@@ -16,6 +16,8 @@ fs.mkdirSync(out, { recursive: true });
 const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cnc-ui-'));
 fs.copyFileSync(path.join(root, 'examples/test-sign.cnc.json'), path.join(projDir, 'test-sign.cnc.json'));
 fs.copyFileSync(path.join(root, 'examples/relief-demo.cnc.json'), path.join(projDir, 'relief-demo.cnc.json'));
+fs.copyFileSync(path.join(root, 'examples/foam-relief.cnc.json'), path.join(projDir, 'foam-relief.cnc.json'));
+fs.utimesSync(path.join(projDir, 'foam-relief.cnc.json'), new Date(Date.now() - 120000), new Date(Date.now() - 120000));
 fs.utimesSync(path.join(projDir, 'relief-demo.cnc.json'), new Date(Date.now() - 90000), new Date(Date.now() - 90000));
 fs.copyFileSync(path.join(root, 'examples/welcome-sign.cnc.json'), path.join(projDir, 'welcome-sign.cnc.json'));
 fs.utimesSync(path.join(projDir, 'test-sign.cnc.json'), new Date(Date.now() - 60000), new Date(Date.now() - 60000));
@@ -235,7 +237,7 @@ try {
   const ncs = fs.existsSync(gdir) ? fs.readdirSync(gdir).sort() : [];
   check(ncs.join(',') === 'test-sign_01_60deg-v-bit.nc,test-sign_02_1-4in-flat-end-mill.nc', `G-code files saved next to the project: ${ncs.join(', ')}`);
   const g1 = ncs.length ? fs.readFileSync(path.join(gdir, ncs[1]), 'utf8') : '';
-  check(g1.includes('G20 G90') && g1.includes('S10000 M3') && g1.trim().endsWith('M30'), 'G-code has G20 G90, spindle on, ends with M30');
+  check(g1.includes('G20 G90') && /START THE SPINDLE BY HAND at about 10000 RPM/.test(g1) && /^M0$/m.test(g1) && g1.trim().endsWith('M30'), 'G-code has G20 G90, a pause to start the hand-set spindle (10000 RPM), ends with M30');
   await page.keyboard.press('Escape');
 
   // a dangerous change is blocked: make the cut-out deeper than the board
@@ -266,6 +268,59 @@ try {
   st = await S();
   check(st.design.components.length === nComp + 1 && st.design.components.at(-1).type === 'shape' && st.view === '3d', 'Make 3D shape adds a component and shows the 3D view');
   await page.keyboard.press('Control+z');
+
+  // ---------------- Stage 4: 3D machining + machines + tools ----------------
+  await page.getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('button', { name: /^foam-relief/ }).click();
+  await page.waitForFunction(() => window.cncStudio.store.state.fileName === 'foam-relief.cnc.json');
+  await page.getByRole('button', { name: 'Toolpaths', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.checks .ok')?.textContent?.includes('All safety checks passed'), null, { timeout: 120000 });
+  check(true, `foam relief: all safety checks pass, ${await page.locator('.big-num').textContent()}`);
+  await page.screenshot({ path: path.join(out, '10-foam-relief-toolpaths.png') });
+  await page.getByRole('button', { name: 'Simulate in 3D' }).click();
+  await page.waitForFunction(() => window.cncStudio.camState?.heightmap, null, { timeout: 180000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(out, '11-foam-relief-simulation.png') });
+  check(await page.evaluate(() => !!window.cncStudio.camState?.heightmap), 'foam relief roughing + finishing simulated');
+  await page.getByRole('button', { name: 'Export G-code' }).click();
+  await page.waitForSelector('.modal .files', { timeout: 60000 });
+  const fdir = path.join(projDir, 'foam-relief-gcode');
+  const fnc = fs.existsSync(fdir) ? fs.readdirSync(fdir).sort() : [];
+  const fg = fnc.length ? fs.readFileSync(path.join(fdir, fnc[0]), 'utf8') : '';
+  check(fnc.length === 2 && /START THE SPINDLE BY HAND/.test(fg) && /^M0$/m.test(fg) && !/\bM3\b/.test(fg), `foam G-code exported (${fnc.join(', ')}) with a manual-spindle pause, no M3`);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '2D', exact: true }).click();
+
+  // new tool through the dialog: a 3/16" flat end mill
+  const nTools = (await S()).design.tools.length;
+  await page.getByRole('button', { name: '+ New tool' }).click();
+  const dia = page.locator('.modal input.num').first();
+  await dia.fill('3/16');
+  await dia.press('Enter');
+  await page.getByRole('button', { name: 'Add tool' }).click();
+  await page.waitForFunction((n) => window.cncStudio.store.state.design.tools.length > n, nTools, { timeout: 5000 }).catch(() => {});
+  for (let i = 0; i < 50 && !fs.existsSync(path.join(projDir, 'tool-library.json')); i++) await page.waitForTimeout(100);
+  st = await S();
+  const nt = st.design.tools.at(-1);
+  check(st.design.tools.length === nTools + 1 && nt.name === '3/16" flat end mill' && Math.abs(nt.diameter - 0.1875) < 1e-9 && nt.feed > 0, `new tool added: ${nt.name}, ${nt.feed} in/min`);
+  const lib = JSON.parse(fs.readFileSync(path.join(projDir, 'tool-library.json'), 'utf8'));
+  check(lib.some((t) => t.name === '3/16" flat end mill'), 'new tool saved to the shared tool library');
+
+  // machine profiles: the stock panel shows the machine; add a second machine and switch to it
+  await page.getByRole('button', { name: 'Design', exact: true }).click();
+  await page.getByRole('button', { name: '⚙' }).click();
+  await page.getByRole('button', { name: '+ New machine' }).click();
+  const mName = page.locator('.modal input[type=text]').first();
+  await mName.fill('Shop router 4x4');
+  await mName.press('Tab');
+  await page.getByRole('button', { name: 'Save & use for this project' }).click();
+  await page.waitForTimeout(300);
+  st = await S();
+  const machines = JSON.parse(fs.readFileSync(path.join(projDir, 'machines.json'), 'utf8'));
+  check(machines.length === 2 && st.design.machine.name === 'Shop router 4x4', `second machine saved and selected for the project (${machines.map((m) => m.name).join(' + ')})`);
+  await page.screenshot({ path: path.join(out, '12-machines.png') });
+  const fitOk = await page.evaluate(() => { const c = window.cncStudio.canvas; const [x0, y0] = c.toScreen([0, 0]); const [x1, y1] = c.toScreen([6, 4]); return x0 > 0 && y1 > 0 && x1 < c.el.clientWidth && y0 < c.el.clientHeight && x1 - x0 > 300; });
+  check(fitOk, 'after opening a project in the 3D view, the 2D view is zoomed to the stock');
 
   check(errors.length === 0, `no browser errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {

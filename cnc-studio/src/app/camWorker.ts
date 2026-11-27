@@ -9,9 +9,8 @@ import { FontInfo, FontProvider, matchFont } from '../core/fonts';
 import { generateAll, ToolpathResult } from '../core/cam/generate';
 import { runChecks } from '../core/cam/checks';
 import { writeGcode, verifyGcode } from '../core/cam/gcode';
-import { estimateSeconds } from '../core/cam/estimate';
+import { camFor, estimateSeconds } from '../core/cam/estimate';
 import { createHeightMap, simulate } from '../core/cam/sim';
-import { defaultCam } from '../core/design';
 import { computeRelief, HeightmapComponent } from '../core/relief';
 import type { RGBAImage } from '../core/trace';
 
@@ -64,9 +63,10 @@ self.onmessage = async (e: MessageEvent) => {
       (self as any).postMessage({ id, ok: true, map: r.map, warnings: r.warnings }, [r.map.h.buffer]);
       return;
     }
-    const results = generateAll(design, fonts);
+    await decodeImages(design);
+    const results = generateAll(design, fonts, { images: (c: HeightmapComponent) => decoded.get(c.dataUrl) });
     const checks = runChecks(design, results);
-    const cam = { ...defaultCam(), ...(design.cam ?? {}) };
+    const cam = camFor(design);
     const ops = results.flatMap((r) => r.ops);
     const seconds = estimateSeconds(ops, cam);
     if (kind === 'plan') {

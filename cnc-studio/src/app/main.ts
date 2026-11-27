@@ -14,6 +14,7 @@ import { View3D } from './view3d';
 import { cam } from './cam';
 import { buildToolpathPanel } from './toolpathPanel';
 import { buildReliefPanel } from './reliefPanel';
+import { loadMachines } from './machinesDialog';
 import { drawToolpaths } from './toolpathOverlay';
 import { cloneDefaultTools } from '../core/tools';
 
@@ -46,6 +47,7 @@ function buildTopBar(): void {
     h('span', { class: 'brand' }, 'CNC Studio'),
     button('New', () => newProjectDialog(async (d, name) => {
       try { const lib = await api.getToolLibrary(); d.tools = lib?.length ? lib : cloneDefaultTools(); } catch { /* keep defaults */ }
+      try { const ms = await api.getMachines(); const cur = ms.find((x) => x.id === store.state.design.machine?.id) ?? ms[0]; if (cur) d.machine = { ...cur }; } catch { /* keep default */ }
       store.load(d, name); canvas.fit(); void store.save(name);
     })),
     button('Open', () => openProjectDialog(openProject)),
@@ -270,6 +272,7 @@ async function start(): Promise<void> {
   });
   fonts.onChange = () => store.emit('fonts');
   const fontsReady = fonts.init();
+  void loadMachines().then(() => store.emit('file'));
 
   // reopen the last project, else the newest one, else start fresh
   let opened = false;

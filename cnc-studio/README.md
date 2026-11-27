@@ -4,11 +4,12 @@ A personal CNC design + CAM app for signs and 3D reliefs, made for a
 **Genmitsu PROVerXL 6050 Plus (GRBL)**. It runs in Chrome on your own computer
 and works in **inches**.
 
-> Status: **Stages 1–3 are done**: drawing, text, picture tracing, save/load, live reload,
-> sign toolpaths (profile / pocket / V-carve / drill), safety checks, 3D simulation,
-> verified GRBL G-code, and 3D relief modelling. 3D roughing/finishing toolpaths come next.
-> See [PROGRESS.md](PROGRESS.md).
-> **First cut:** follow [examples/TEST-SIGN.md](examples/TEST-SIGN.md).
+> Status: **Stages 1–4 are done**: drawing, text, picture tracing, save/load, live reload,
+> sign toolpaths (profile / pocket / V-carve / drill), 3D relief modelling, 3D roughing and
+> finishing, safety checks, material-removal simulation, verified GRBL G-code, machine
+> profiles and a shared tool library. Next: Claude desktop (MCP) control.
+> See [PROGRESS.md](PROGRESS.md). First cuts: [TEST-SIGN.md](examples/TEST-SIGN.md) (wood) and
+> [TEST-RELIEF.md](examples/TEST-RELIEF.md) (foam).
 
 ## Run it on your laptop / shop PC
 
@@ -76,7 +77,19 @@ variable set to that folder.
 4. **Smooth selection / Smooth all** blends the joints between parts.
 5. The **3D** view shows the shaded model. Open `relief-demo` for an example.
 
-(Machining reliefs, 3D roughing and finishing, is Stage 4.)
+To machine it: in the **Toolpaths** tab add **3D rough** (flat end mill, removes most of the
+material in layers) and then **3D finish** (ball nose, smooth surface).
+
+## Machines and bits
+
+* **Machines:** Design tab → Stock → **Machine** picks which machine a project is for; **⚙** adds or
+  edits machines (travel, spindle type, rapid speeds). The safety checks and G-code follow that machine.
+  Spindle types: *set by hand* (the G-code pauses so you can switch it on at the right speed),
+  *on/off by GRBL*, or *speed controlled by GRBL*.
+* **Bits:** Toolpaths tab → Tools. **+ New tool** (type, diameter, flutes, flute length, material:
+  the feeds are suggested for you), **Add from library**, **Save to my library**, and
+  **Suggest feeds** for any bit. Your library is `projects/tool-library.json` and new projects start
+  with it. **Measure the flute length of each bit**: the "tool too short" check depends on it.
 
 ## Fonts
 

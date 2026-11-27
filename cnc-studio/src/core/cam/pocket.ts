@@ -53,38 +53,39 @@ function startNearest(ring: Vec2[], p: Vec2 | null): Vec2[] {
   return [...ring.slice(best), ...ring.slice(0, best)];
 }
 
-export function pocketMoves(tp: PocketToolpath, tool: Tool, region: Region, b: MoveBuilder): { warnings: string[] } {
-  const warnings: string[] = [];
-  const r = tool.diameter / 2;
-  const allowance = tp.allowance ?? 0;
-  const stepover = Math.min(0.9, Math.max(0.05, tp.stepover ?? tool.stepover)) * tool.diameter;
-  const tree = pocketTree(region, r + allowance, stepover);
-  if (!tree.length) {
-    if (region.length) warnings.push(`The ${tool.name} (Ø${tool.diameter}") is too big to fit inside these shapes, so nothing was pocketed.`);
-    return { warnings };
-  }
-  // tool-centre zone: moving at depth inside it never cuts the walls
-  const centreZone = offset(region, -(r + allowance) + 1e-4);
-  const climb = (tp.direction ?? 'conventional') === 'climb';
+export interface ClearOptions {
+  climb?: boolean;
+  rampAngle?: number;
+  /** depth of the material surface before the first level (default 0 = stock top) */
+  startZ?: number;
+}
+
+/**
+ * Clear a region with offset loops at each depth in `depths`.
+ * firstOffset = how far the tool centre stays inside the region (tool radius + allowance,
+ * or 0 if the region is already the allowed tool-centre area).
+ */
+export function clearLevels(region: Region, firstOffset: number, stepover: number, depths: number[], b: MoveBuilder, o: ClearOptions = {}): boolean {
+  const tree = pocketTree(region, firstOffset, stepover);
+  if (!tree.length) return false;
+  const centreZone = offset(region, -firstOffset + 1e-4);
   const order = postOrder(tree);
-  const depths = passDepths(tp.depth, tp.stepdown || tool.stepdown);
   for (let di = 0; di < depths.length; di++) {
     const z = depths[di];
-    const zAbove = di === 0 ? 0 : depths[di - 1];
+    const zAbove = di === 0 ? o.startZ ?? 0 : depths[di - 1];
     let first = true;
     for (const n of order) {
       for (const ring0 of [n.poly.outer, ...n.poly.holes]) {
-        let ring = climb ? ring0.slice().reverse() : ring0;
+        let ring = o.climb ? ring0.slice().reverse() : ring0;
         ring = startNearest(ring, first ? null : [b.x, b.y]);
         const here: Vec2 = [b.x, b.y];
         const linkOk = !first && b.z <= z + 1e-9 && segmentInRegion(here, ring[0], centreZone);
         if (!linkOk) {
           b.retract();
           b.travelTo(ring[0][0], ring[0][1]);
-          // ramp in on the first loop of each level if requested, otherwise plunge
-          if (tp.ramp?.enabled && tp.ramp.angle > 0) {
+          if (o.rampAngle && o.rampAngle > 0) {
             b.plungeTo(zAbove);
-            cutClosedLoop(b, ring, { depths: [z], rampAngle: tp.ramp.angle, startZ: zAbove });
+            cutClosedLoop(b, ring, { depths: [z], rampAngle: o.rampAngle, startZ: zAbove });
             first = false;
             continue;
           }
@@ -99,5 +100,17 @@ export function pocketMoves(tp: PocketToolpath, tool: Tool, region: Region, b: M
     }
   }
   b.retract();
+  return true;
+}
+
+export function pocketMoves(tp: PocketToolpath, tool: Tool, region: Region, b: MoveBuilder): { warnings: string[] } {
+  const warnings: string[] = [];
+  const r = tool.diameter / 2;
+  const stepover = Math.min(0.9, Math.max(0.05, tp.stepover ?? tool.stepover)) * tool.diameter;
+  const ok = clearLevels(region, r + (tp.allowance ?? 0), stepover, passDepths(tp.depth, tp.stepdown || tool.stepdown), b, {
+    climb: (tp.direction ?? 'conventional') === 'climb',
+    rampAngle: tp.ramp?.enabled ? tp.ramp.angle : 0,
+  });
+  if (!ok && region.length) warnings.push(`The ${tool.name} (Ø${tool.diameter}") is too big to fit inside these shapes, so nothing was pocketed.`);
   return { warnings };
 }

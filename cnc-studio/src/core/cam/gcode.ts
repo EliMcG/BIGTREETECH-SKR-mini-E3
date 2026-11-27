@@ -5,11 +5,11 @@
  * re-zeroing Z after each bit change.
  */
 import type { Design } from '../design';
-import { defaultCam } from '../design';
 import { toMachine, zeroZ } from '../zero';
 import type { Op } from './generate';
 import type { Move } from './moves';
-import { estimateSeconds, formatDuration } from './estimate';
+import { camFor, estimateSeconds, formatDuration } from './estimate';
+import { machineOf } from '../machine';
 
 export interface GcodeFile {
   /** suggested file name */
@@ -39,7 +39,8 @@ function slug(s: string): string {
 
 /** Group ops by tool (keeping first-use order) and write one file per tool. */
 export function writeGcode(d: Design, ops: Op[], baseName = 'job'): GcodeFile[] {
-  const cam = { ...defaultCam(), ...(d.cam ?? {}) };
+  const machine = machineOf(d);
+  const cam = camFor(d);
   const groups: { toolId: string; ops: Op[] }[] = [];
   for (const op of ops) {
     if (!op.moves.length) continue;
@@ -65,8 +66,20 @@ export function writeGcode(d: Design, ops: Op[], baseName = 'job'): GcodeFile[] 
     for (const op of g.ops) {
       lines.push(comment(`--- ${op.toolpathName} ---`));
       if (op.rpm !== rpm) {
-        lines.push(`S${Math.round(op.rpm)} M3`);
-        if (Number.isNaN(rpm)) lines.push(`G4 P${cam.spindleDelay}`);
+        if (machine.spindle === 'pwm') {
+          lines.push(`S${Math.round(op.rpm)} M3`);
+          if (Number.isNaN(rpm)) lines.push(`G4 P${cam.spindleDelay}`);
+        } else if (machine.spindle === 'onoff') {
+          if (Number.isNaN(rpm)) {
+            lines.push(comment(`Set the spindle speed dial to about ${Math.round(op.rpm)} RPM`));
+            lines.push('M3');
+            lines.push(`G4 P${cam.spindleDelay}`);
+          } else lines.push(comment(`Spindle about ${Math.round(op.rpm)} RPM from here`));
+        } else {
+          // manual spindle: pause so the operator can switch it on at the right speed
+          lines.push(comment(`START THE SPINDLE BY HAND at about ${Math.round(op.rpm)} RPM, then press Resume / Cycle Start`));
+          lines.push('M0');
+        }
         rpm = op.rpm;
       }
       for (const m of op.moves) {
@@ -88,7 +101,8 @@ export function writeGcode(d: Design, ops: Op[], baseName = 'job'): GcodeFile[] 
       }
     }
     lines.push(`G0 Z${safeM}`);
-    lines.push('M5');
+    if (machine.spindle === 'manual') lines.push(comment('Done - switch the spindle off'));
+    else lines.push('M5');
     lines.push('G0 X0 Y0');
     lines.push('M30');
     return {
@@ -123,9 +137,10 @@ export interface ParsedGcode {
 }
 
 /** Read GRBL G-code back (the subset we write, plus common extras). Coordinates are machine coordinates. */
-export function parseGcode(text: string): ParsedGcode {
+export function parseGcode(text: string, manualSpindle = false): ParsedGcode {
   const res: ParsedGcode = { moves: [], inches: false, absolute: false, spindleOnBeforeCut: true, maxS: 0, problems: [] };
   let x = NaN, y = NaN, z = NaN, f = 0, mode: 0 | 1 = 0, spindle = false, sawUnits = false;
+  let paused = false;
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, i) => {
     const line = raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').trim().toUpperCase();
@@ -151,7 +166,8 @@ export function parseGcode(text: string): ParsedGcode {
         case 'M':
           if (v === 3 || v === 4) spindle = true;
           else if (v === 5) spindle = false;
-          else if (![30, 2, 0].includes(v)) res.problems.push(`line ${i + 1}: unexpected M${v}`);
+          else if (v === 0) paused = true;
+          else if (![30, 2].includes(v)) res.problems.push(`line ${i + 1}: unexpected M${v}`);
           break;
         case 'P': break;
         default: res.problems.push(`line ${i + 1}: unexpected word ${w}`);
@@ -159,7 +175,8 @@ export function parseGcode(text: string): ParsedGcode {
     }
     if (moved) {
       if (!sawUnits) res.problems.push(`line ${i + 1}: motion before G20/G21`);
-      if (mode === 1 && !spindle) res.spindleOnBeforeCut = false;
+      // with a hand-switched spindle, the M0 pause before cutting is where the operator turns it on
+      if (mode === 1 && !(spindle || (manualSpindle && paused))) res.spindleOnBeforeCut = false;
       if (mode === 1 && !(f > 0)) res.problems.push(`line ${i + 1}: G1 with no feed rate`);
       x = nx; y = ny; z = nz;
       res.moves.push({ k: mode, x, y, z, f, line: i + 1 });
@@ -180,7 +197,7 @@ export interface VerifyResult {
  * the spindle on whenever the tool is cutting.
  */
 export function verifyGcode(d: Design, file: GcodeFile): VerifyResult {
-  const p = parseGcode(file.text);
+  const p = parseGcode(file.text, machineOf(d).spindle === 'manual');
   const problems = [...p.problems];
   if (!p.inches) problems.push('file is not in inches (G20)');
   if (!p.absolute) problems.push('file is not in absolute mode (G90)');

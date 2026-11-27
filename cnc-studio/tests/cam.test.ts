@@ -14,6 +14,7 @@ function design(vectors: Vector[], toolpaths: Toolpath[], stock = { width: 12, h
   d.stock = { ...d.stock, ...stock };
   d.vectors = vectors;
   d.toolpaths = toolpaths;
+  d.machine!.spindle = 'pwm'; // most tests use a speed-controlled spindle; spindle modes are tested separately
   return d;
 }
 const rect = (id: string, x: number, y: number, w: number, h: number): Vector => ({ id, type: 'rect', x, y, width: w, height: h });
@@ -259,6 +260,39 @@ describe('G-code', () => {
   });
 });
 
+describe('spindle control per machine', () => {
+  const tp: Toolpath = { id: 'p', name: 'Cut out', type: 'profile', toolId: 'em-250', vectorIds: ['r'], side: 'outside', depth: 0.25 };
+  const gcodeFor = (mode: 'manual' | 'onoff' | 'pwm') => {
+    const d = design([rect('r', 2, 2, 4, 2)], [tp]);
+    d.machine!.spindle = mode;
+    const f = writeGcode(d, generateAll(d).flatMap((r) => r.ops), 'x')[0];
+    return { d, f, g: f.text };
+  };
+  it('manual spindle: no S/M3/M5, pauses with M0 and tells you the speed, verifies OK', () => {
+    const { d, f, g } = gcodeFor('manual');
+    expect(g).not.toMatch(/\bM3\b|\bM5\b|\bS\d/);
+    expect(g).toMatch(/START THE SPINDLE BY HAND at about 10000 RPM/);
+    expect(g.indexOf('M0')).toBeLessThan(g.indexOf('G1 '));
+    expect(verifyGcode(d, f).problems).toEqual([]);
+  });
+  it('on/off spindle: M3 without S, dwell, M5 at the end', () => {
+    const { d, f, g } = gcodeFor('onoff');
+    expect(g).toMatch(/^M3$/m);
+    expect(g).not.toMatch(/\bS\d/);
+    expect(g).toMatch(/^M5$/m);
+    expect(verifyGcode(d, f).ok).toBe(true);
+  });
+  it('a manual-spindle file without the pause would be flagged', () => {
+    const { d, f } = gcodeFor('manual');
+    expect(verifyGcode(d, { ...f, text: f.text.replace(/^M0$/m, '') }).ok).toBe(false);
+  });
+  it('machine travel limits come from the design\'s machine', () => {
+    const d = design([rect('r', 1, 1, 26, 2)], [{ ...tp, vectorIds: ['r'] }], { width: 28, height: 8, thickness: 0.75 });
+    d.machine = { ...d.machine!, name: 'Big router', workX: 48, workY: 48 };
+    expect(runChecks(d, generateAll(d)).filter((c) => c.severity === 'error')).toEqual([]);
+  });
+});
+
 describe('safety checks', () => {
   const prof = (o: Partial<Toolpath> = {}): Toolpath => ({ id: 'p', name: 'Cut', type: 'profile', toolId: 'em-250', vectorIds: ['r'], side: 'outside', depth: 0.5, ...o } as Toolpath);
   const errs = (d: Design) => runChecks(d, generateAll(d)).filter((i) => i.severity === 'error').map((i) => i.message).join('\n');
@@ -277,7 +311,7 @@ describe('safety checks', () => {
   });
   it('blocks a job bigger than the machine travel', () => {
     const d = design([rect('r', 1, 1, 26, 2)], [prof()], { width: 28, height: 8, thickness: 0.75 });
-    expect(errs(d)).toMatch(/machine travels only 23.62/);
+    expect(errs(d)).toMatch(/travels only 23.62/);
   });
   it('blocks a pocket feature too small for the bit, warns about narrow gaps', () => {
     const small: Vector = { id: 'c', type: 'ellipse', cx: 3, cy: 3, rx: 0.1, ry: 0.1 };
@@ -300,5 +334,28 @@ describe('run time estimate', () => {
     const cam = { safeZ: 0.2, rapidXY: 150, rapidZ: 60, spindleDelay: 0 };
     const t = estimateSeconds(ops, cam);
     expect(t).toBeCloseTo((12 + (0.3 / 15) * 60) * 1.15, 6);
+  });
+});
+
+import { suggestFeeds, makeTool } from '../src/core/tools';
+describe('feeds & speeds suggestions', () => {
+  it('1/4" 2-flute at 10000 rpm in softwood = 50 in/min (matches the default library)', () => {
+    expect(suggestFeeds({ type: 'flat', diameter: 0.25, flutes: 2, rpm: 10000 }).feed).toBe(50);
+  });
+  it('scales with size, flutes and material, within safe limits', () => {
+    const s = (d: number, f = 2, m: any = 'softwood') => suggestFeeds({ type: 'flat', diameter: d, flutes: f, rpm: 10000 }, m);
+    expect(s(0.125).feed).toBe(30);
+    expect(s(1 / 32).feed).toBe(10); // clamped to the minimum
+    expect(s(0.25, 3).feed).toBe(75);
+    expect(s(0.25, 2, 'hardwood').feed).toBeLessThan(50);
+    expect(s(0.25, 2, 'foam').feed).toBe(120); // clamped to the maximum
+    expect(s(0.25).stepdown).toBeCloseTo(0.0625, 6);
+  });
+  it('makeTool names and sizes a bit sensibly', () => {
+    const t = makeTool('x', 'flat', 0.1875);
+    expect(t.name).toBe('3/16" flat end mill');
+    const v = makeTool('v', 'vbit', 0.5, { angle: 90 });
+    expect(v.name).toBe('90° V-bit 1/2"');
+    expect(v.fluteLength).toBeCloseTo(0.25, 3);
   });
 });
