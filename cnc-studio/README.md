@@ -4,9 +4,10 @@ A personal CNC design + CAM app for signs and 3D reliefs, made for a
 **Genmitsu PROVerXL 6050 Plus (GRBL)**. It runs in Chrome on your own computer
 and works in **inches**.
 
-> Status: **Stages 1–2 are done**: drawing, text, picture tracing, save/load, live reload,
-> sign toolpaths (profile / pocket / V-carve / drill), safety checks, 3D simulation and
-> verified GRBL G-code. 3D reliefs come next. See [PROGRESS.md](PROGRESS.md).
+> Status: **Stages 1–3 are done**: drawing, text, picture tracing, save/load, live reload,
+> sign toolpaths (profile / pocket / V-carve / drill), safety checks, 3D simulation,
+> verified GRBL G-code, and 3D relief modelling. 3D roughing/finishing toolpaths come next.
+> See [PROGRESS.md](PROGRESS.md).
 > **First cut:** follow [examples/TEST-SIGN.md](examples/TEST-SIGN.md).
 
 ## Run it on your laptop / shop PC
@@ -62,6 +63,20 @@ variable set to that folder.
 6. In your G-code sender: zero X/Y where the red/green arrows show on the drawing, zero Z on the
    top of the stock (or the spoilboard if you chose that), and run the files in order.
    Re-zero Z after each bit change.
+
+## 3D reliefs (sculpted carvings)
+
+1. Draw closed shapes (or text) for each part of the carving.
+2. Open the **3D Relief** tab, select a shape, and click **Make 3D shape**. Then click the
+   component in the list to set:
+   * **Profile:** Round (dome), Angled (slope) or Flat (plateau), and its angle.
+   * **Height:** Natural (wider = taller, like real carving), Limit to, or Scale to an exact height.
+   * **Combine:** Add (stack on top), Subtract (carve in), Merge (keep the higher).
+3. **Import height map** turns a grayscale picture into relief (white = high).
+4. **Smooth selection / Smooth all** blends the joints between parts.
+5. The **3D** view shows the shaded model. Open `relief-demo` for an example.
+
+(Machining reliefs, 3D roughing and finishing, is Stage 4.)
 
 ## Fonts
 

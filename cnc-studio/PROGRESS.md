@@ -8,8 +8,8 @@ Read this first when picking the project up in a new session.
 |---|---|---|
 | 1 | App shell, stock setup, vector drawing (rect / circle / polygon / line / bezier), text from fonts, image paste + trace, JSON save/load + file watch | ✅ done |
 | 2 | Sign toolpaths: profile (in/out/on, tabs, ramps), pocket, V-carve, drill; tool library with feeds/speeds; GRBL G-code (G20 G90); 2D/3D preview with material removal; safety checks that block export; run-time estimate; G-code parse-back verification; test sign for scrap | ✅ done (waiting for the user's scrap test) |
-| 3 | 3D relief modelling: closed vector → component (Round / Angled / Flat, start angle, height limit / scale-to-height), Add / Subtract / Merge-highest, smoothing, grayscale height-map import, shaded 3D preview | ⏭ next |
-| 4 | 3D roughing (flat end mill, stock allowance) + finishing (ball nose, raster 0/90°, stepover) + simulation; test relief for foam | |
+| 3 | 3D relief modelling: closed vector → component (Round / Angled / Flat, start angle, height limit / scale-to-height), Add / Subtract / Merge-highest, smoothing, grayscale height-map import, shaded 3D preview | ✅ done |
+| 4 | 3D roughing (flat end mill, stock allowance) + finishing (ball nose, raster 0/90°, stepover) + simulation; test relief for foam | ⏭ next |
 | 5 | MCP server for the Claude desktop app (create/open project, stock, text, shapes/borders, trace, relief components, toolpaths, safety checks, preview, export G-code), live in the app; connection instructions; end-to-end test | |
 
 ## Machine facts (from the user)
@@ -43,12 +43,23 @@ Read this first when picking the project up in a new session.
 * `sim.ts`: height-map stamping of the real tool shapes. It's used by the 3D preview (in `camWorker.ts`) and by the tests to prove pockets are fully cleared, nothing outside is touched, tabs have the right size, and V-carves never exceed the ideal V.
 * UI: CAM runs in a Web Worker (`src/app/camWorker.ts`), debounced 250 ms after each edit. Toolpaths tab = `toolpathPanel.ts`, drawing overlay = `toolpathOverlay.ts`, simulated surface in `view3d.ts`.
 
+## Stage 3 relief design (src/core/relief.ts)
+
+* Model = height map on a grid (default 0.01" cells, capped at 2M cells), `ReliefMap`.
+* `shape` components: rasterize the region (even-odd scanline), then `outlineDistance()` = distance transform WITH nearest-site tracking, then the exact distance to outline segments bucketed near that site. That makes stair-free domes (≤ 0.002" error vs ~0.007" for a pixel EDT, tested). Round profile = circular arc with start angle θ reaching slope 0 at each connected piece's max inset D (R = D/sinθ). Angled = d·tanθ. Then limit / scale / base / soften.
+* `heightmap`: bilinear grayscale sample (image row 0 = top), alpha = 0 height. `smooth`: Gaussian blur blended by a feathered mask.
+* Combine add / subtract / merge in list order; clamp ≥ 0. Placement: Z = M − depth (default depth = max height → top at stock top).
+* UI: "3D Relief" tab (`src/app/reliefPanel.ts`). The relief is computed in the worker (`kind: 'relief'`, which decodes heightmap PNGs with OffscreenCanvas) and shown in `view3d.ts` (block-averaged display mesh).
+* Example: `examples/relief-demo.cnc.json` (pillow plaque + domed star + raised ring + subtracted dimples + smoothing).
+* Not yet: Node-side PNG decoding of heightmap components (needed by the Stage 5 MCP server; will add `pngjs`).
+
 ## Testing
 
 * `npm test`: 92 unit tests (the 63 from Stage 1 plus CAM, the test-sign example and a V-carve close-up render; see below). Stage 1 covers: (units parsing, path parse/serialize, exact shape dimensions/areas, borders incl. true offset of double borders, text height/alignment/kerning/multiline, tracing accuracy, design validation, machine zero, font scanning).
 * `npm run test:ui`: `scripts/ui-smoke.mjs` starts the app on a temp projects folder and drives headless Chromium. It draws rect / circle / line / bezier / text, types "4 1/2" into width, drags, undo/redo, checks autosave on disk, makes an outside edit to the file (must reload), writes a broken file (must be rejected with a message), pastes an image and traces it (checks shape count and inches), and opens the 3D view. Screenshots go to `test-output/`.
 * Stage 2 tests (`tests/cam.test.ts`, `tests/example.test.ts`): exact profile offsets, tab size/height via simulation, ramp slope, pocket full coverage / no gouge / islands, V-carve vs ideal surface (gouge < grid size), clearance-tool split into a second file, real text V-carve, drill pecks, G-code round trip and tamper detection, zero shifting, every blocking check, run-time maths, and the full test sign (layout, checks, 2 verified files, simulated depths).
-* The UI smoke test also covers Stage 2: creating a cut-out through the UI, opening the test sign, all checks passing, 3D simulation, export (files on disk), and a too-deep cut blocking export.
+* Stage 3 tests (`tests/relief.test.ts`): distance transform exactness, hemisphere/cone/plateau profiles against exact formulas, 30° start angle top height and edge slope, limit/scale/base, wide-vs-thin heights, add/subtract/merge semantics, smoothing (blends the step, leaves far areas alone), heightmap linearity + invert, file round trip/validation, too-tall warning, relief demo features, exact outline distance vs pixel EDT.
+* The UI smoke test also covers Stage 3 (open relief demo, model height, 3D screenshot, Make 3D shape) and Stage 2: creating a cut-out through the UI, opening the test sign, all checks passing, 3D simulation, export (files on disk), and a too-deep cut blocking export.
 * In the cloud sandbox Playwright must use `executablePath: '/opt/pw-browsers/chromium'` (the script does this automatically).
 
 ## Known limits / to do later
@@ -65,3 +76,4 @@ Read this first when picking the project up in a new session.
 
 * **Session 1 (2026-11-27):** Plan agreed. Stage 1 built and tested: 63 unit tests + 20 UI checks pass. Bugs found and fixed by the tests: double-scalloped-border inner line wasn't a true offset; centred text was off by 0.07" (now aligns on the visible letters); trace corners were half a pixel off (added line-fit refinement); the textarea didn't show its text; bundled font weights were mis-grouped; font scan sped up 16× (a big Windows font folder would have taken ~15 s).
 * **Session 1, continued:** Stage 2 built and tested: 92 unit tests + 26 UI checks pass. Found and fixed: the 1/4" bit's default flute length (0.75") was too short to cut through 3/4" stock (now 1.0"; ask the user to measure); the G-code verifier's rounding didn't mirror the writer; V-carve made 3000+ fragments with a lift + plunge each (1 h 32 min). Fixed with a noise margin and safe stay-down linking (about 12 min).
+* **Session 1, continued:** Stage 3 built and tested: 111 unit tests + 28 UI checks. Found and fixed: Escape didn't close dialogs unless they had focus; thin relief shapes had pixel-step jaggies (now exact outline distance + averaged display mesh); stale "Writing G-code…" status.

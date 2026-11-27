@@ -4,6 +4,7 @@ import type { ToolpathResult } from '../core/cam/generate';
 import type { CheckItem } from '../core/cam/checks';
 import type { HeightMap } from '../core/cam/sim';
 import type { VerifyResult } from '../core/cam/gcode';
+import type { ReliefMap } from '../core/relief';
 
 export interface ExportedFile { name: string; text: string; toolName: string; seconds: number; verify: VerifyResult }
 
@@ -37,10 +38,13 @@ export interface CamState {
   forDesign: Design | null;
   heightmap: HeightMap | null;
   simBusy: number | null;
+  relief: ReliefMap | null;
+  reliefWarnings: string[];
+  reliefBusy: boolean;
 }
 
 export const cam = {
-  state: { results: [], checks: [], seconds: 0, busy: false, forDesign: null, heightmap: null, simBusy: null } as CamState,
+  state: { results: [], checks: [], seconds: 0, busy: false, forDesign: null, heightmap: null, simBusy: null, relief: null, reliefWarnings: [], reliefBusy: false } as CamState,
   listeners: new Set<() => void>(),
   emit() {
     for (const l of this.listeners) l();
@@ -69,6 +73,39 @@ export const cam = {
       }
       this.emit();
     }, 250);
+  },
+  reliefTimer: 0 as any,
+  reliefTicket: 0,
+  reliefKey: '',
+  /** Recompute the relief model when components (or the shapes they use) change. */
+  scheduleRelief(d: Design) {
+    const key = JSON.stringify([d.components, d.relief, d.stock, d.components.length ? d.vectors : []]);
+    if (key === this.reliefKey) return;
+    this.reliefKey = key;
+    clearTimeout(this.reliefTimer);
+    if (!d.components.length) {
+      this.state.relief = null;
+      this.state.reliefWarnings = [];
+      this.state.reliefBusy = false;
+      this.emit();
+      return;
+    }
+    this.state.reliefBusy = true;
+    this.emit();
+    this.reliefTimer = setTimeout(async () => {
+      const ticket = ++this.reliefTicket;
+      try {
+        const r = await call<{ map: ReliefMap; warnings: string[] }>({ kind: 'relief', design: d });
+        if (ticket !== this.reliefTicket) return;
+        this.state.relief = r.map;
+        this.state.reliefWarnings = r.warnings;
+      } catch (e) {
+        if (ticket !== this.reliefTicket) return;
+        this.state.reliefWarnings = ['Relief failed: ' + (e as Error).message];
+      }
+      this.state.reliefBusy = false;
+      this.emit();
+    }, 200);
   },
   async exportFiles(d: Design, baseName: string) {
     return call<{ checks: CheckItem[]; seconds: number; files: ExportedFile[] }>({ kind: 'export', design: d, baseName });

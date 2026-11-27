@@ -15,6 +15,8 @@ const out = path.join(root, 'test-output');
 fs.mkdirSync(out, { recursive: true });
 const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cnc-ui-'));
 fs.copyFileSync(path.join(root, 'examples/test-sign.cnc.json'), path.join(projDir, 'test-sign.cnc.json'));
+fs.copyFileSync(path.join(root, 'examples/relief-demo.cnc.json'), path.join(projDir, 'relief-demo.cnc.json'));
+fs.utimesSync(path.join(projDir, 'relief-demo.cnc.json'), new Date(Date.now() - 90000), new Date(Date.now() - 90000));
 fs.copyFileSync(path.join(root, 'examples/welcome-sign.cnc.json'), path.join(projDir, 'welcome-sign.cnc.json'));
 fs.utimesSync(path.join(projDir, 'test-sign.cnc.json'), new Date(Date.now() - 60000), new Date(Date.now() - 60000));
 const PORT = 5199;
@@ -189,11 +191,11 @@ try {
   await page.keyboard.press('Escape');
 
   // 3D view renders
-  await page.getByRole('button', { name: '3D' }).click();
+  await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(out, '4-3d-view.png') });
   check(await page.locator('#view3d canvas').count() === 1, '3D view created a WebGL canvas');
-  await page.getByRole('button', { name: '2D' }).click();
+  await page.getByRole('button', { name: '2D', exact: true }).click();
   await page.waitForTimeout(200);
   await page.screenshot({ path: path.join(out, '5-final-2d.png') });
 
@@ -223,7 +225,7 @@ try {
   await page.waitForTimeout(1200);
   await page.screenshot({ path: path.join(out, '7-test-sign-simulation.png') });
   check(await page.evaluate(() => !!window.cncStudio.camState?.heightmap), 'material-removal simulation finished and is shown in 3D');
-  await page.getByRole('button', { name: '2D' }).click();
+  await page.getByRole('button', { name: '2D', exact: true }).click();
 
   // export
   await page.getByRole('button', { name: 'Export G-code' }).click();
@@ -242,6 +244,27 @@ try {
   const blocked = await page.getByRole('button', { name: 'Export G-code' }).isDisabled();
   const errText = await page.locator('.checks .err').first().textContent();
   check(blocked && /deep/.test(errText), `too-deep cut blocks export: "${errText}"`);
+  await page.keyboard.press('Control+z');
+
+  // ---------------- Stage 3: relief ----------------
+  await page.getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('button', { name: /^relief-demo/ }).click();
+  await page.waitForFunction(() => window.cncStudio.store.state.fileName === 'relief-demo.cnc.json');
+  await page.getByRole('button', { name: '3D Relief', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.big-num')?.textContent?.includes('Model height'), null, { timeout: 60000 });
+  const mh = await page.locator('.big-num').textContent();
+  const mhv = parseFloat(mh.replace(/[^0-9.]/g, ''));
+  check(mhv > 0.55 && mhv < 0.66, `relief demo model built: ${mh}`);
+  await page.getByRole('button', { name: 'View in 3D' }).click();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(out, '9-relief-demo-3d.png') });
+  // make a new 3D shape through the UI: select a dimple circle and click "Make 3D shape"
+  await page.getByRole('button', { name: '2D', exact: true }).click();
+  const nComp = (await S()).design.components.length;
+  await page.evaluate(() => window.cncStudio.store.select(['dimple-r']));
+  await page.getByRole('button', { name: 'Make 3D shape' }).click();
+  st = await S();
+  check(st.design.components.length === nComp + 1 && st.design.components.at(-1).type === 'shape' && st.view === '3d', 'Make 3D shape adds a component and shows the 3D view');
   await page.keyboard.press('Control+z');
 
   check(errors.length === 0, `no browser errors${errors.length ? ': ' + errors.join(' | ') : ''}`);

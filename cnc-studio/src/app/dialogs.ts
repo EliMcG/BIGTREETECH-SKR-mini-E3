@@ -9,7 +9,18 @@ import { store } from './store';
 
 export function modal(title: string, body: HTMLElement, actions: HTMLElement[] = [], opts: { wide?: boolean } = {}): { close: () => void; el: HTMLElement } {
   const back = h('div', { class: 'modal-back' });
-  const close = () => back.remove();
+  // Escape closes the dialog wherever the keyboard focus is
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && document.body.lastElementChild === back) {
+      e.stopPropagation();
+      close();
+    }
+  };
+  const close = () => {
+    back.remove();
+    document.removeEventListener('keydown', onKey, true);
+  };
+  document.addEventListener('keydown', onKey, true);
   const box = h('div', { class: 'modal' + (opts.wide ? ' wide' : '') }, h('div', { class: 'modal-title' }, title, button('✕', close, { class: 'icon close' })), h('div', { class: 'modal-body' }, body), h('div', { class: 'modal-actions' }, ...actions));
   back.append(box);
   back.addEventListener('pointerdown', (e) => {

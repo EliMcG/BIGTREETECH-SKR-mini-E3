@@ -13,6 +13,7 @@ import { store } from './store';
 import { View3D } from './view3d';
 import { cam } from './cam';
 import { buildToolpathPanel } from './toolpathPanel';
+import { buildReliefPanel } from './reliefPanel';
 import { drawToolpaths } from './toolpathOverlay';
 import { cloneDefaultTools } from '../core/tools';
 
@@ -232,11 +233,17 @@ async function start(): Promise<void> {
   buildRightPanel($('panel'), canvas, (into) => {
     tpRender = buildToolpathPanel(into, () => void runSimulation());
     tpRender();
-  });
+  }, (into) => buildReliefPanel(into)());
   canvas.overlay = drawToolpaths;
+  let lastRelief: unknown = null;
   cam.listeners.add(() => {
     store.emit('cam');
     canvas.requestRender();
+    if (cam.state.relief !== lastRelief) {
+      lastRelief = cam.state.relief;
+      view3d.setRelief(cam.state.relief, store.state.design.relief?.depth);
+      if (store.state.view === '3d') view3d.update(store.state.design);
+    }
   });
   buildStatusBar();
   bindKeys();
@@ -246,6 +253,7 @@ async function start(): Promise<void> {
     if (k === 'design' || k === 'file') {
       geom.prune(new Set(s.design.vectors.map((v) => v.id)));
       cam.schedule(s.design);
+      cam.scheduleRelief(s.design);
       // the simulation no longer matches the design
       if (cam.state.heightmap) {
         cam.state.heightmap = null;

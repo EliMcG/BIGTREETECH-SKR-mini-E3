@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Design } from '../core/design';
 import type { HeightMap } from '../core/cam/sim';
+import type { ReliefMap } from '../core/relief';
 import { geom } from './geomCache';
 
 export class View3D {
@@ -18,6 +19,8 @@ export class View3D {
   private lastKey = '';
   private needsFrame = true;
   private hm: HeightMap | null = null;
+  private relief: HeightMap | null = null;
+  private reliefVersion = 0;
 
   constructor(private container: HTMLElement) {}
 
@@ -69,18 +72,34 @@ export class View3D {
     this.lastKey = this.lastKey + '#'; // force rebuild on next update
   }
 
-  private buildHeightmapMesh(hm: HeightMap): THREE.Object3D {
+  /** Show the 3D relief model (as it would sit in the stock) when there's no simulation. */
+  setRelief(map: ReliefMap | null, depth?: number): void {
+    if (!map) this.relief = null;
+    else {
+      const dep = depth ?? map.max;
+      const z = new Float32Array(map.h.length);
+      for (let i = 0; i < z.length; i++) z[i] = Math.min(0, map.h[i] - dep);
+      this.relief = { nx: map.nx, ny: map.ny, cell: map.cell, x0: map.x0, y0: map.y0, z, thickness: Math.max(dep, 0.01) };
+    }
+    this.reliefVersion++;
+  }
+
+  private buildHeightmapMesh(hm: HeightMap, reduce: 'min' | 'avg' = 'min'): THREE.Object3D {
     // downsample for display (keep the deepest value in each block so fine cuts stay visible)
     const step = Math.max(1, Math.ceil(Math.sqrt((hm.nx * hm.ny) / 350_000)));
     const nx = Math.ceil(hm.nx / step), ny = Math.ceil(hm.ny / step);
     const pos = new Float32Array(nx * ny * 3);
     const col = new Float32Array(nx * ny * 3);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      let z = 0;
+      let z = 0, sum = 0, cnt = 0;
       for (let b = 0; b < step; b++) for (let a = 0; a < step; a++) {
         const ii = Math.min(hm.nx - 1, i * step + a), jj = Math.min(hm.ny - 1, j * step + b);
-        z = Math.min(z, hm.z[jj * hm.nx + ii]);
+        const v = hm.z[jj * hm.nx + ii];
+        z = Math.min(z, v);
+        sum += v;
+        cnt++;
       }
+      if (reduce === 'avg') z = sum / cnt;
       const k = (j * nx + i) * 3;
       pos[k] = hm.x0 + i * step * hm.cell;
       pos[k + 1] = hm.y0 + j * step * hm.cell;
@@ -104,16 +123,17 @@ export class View3D {
 
   update(d: Design): void {
     if (!this.init()) return;
-    const key = JSON.stringify(d.stock) + JSON.stringify(d.vectors) + (this.hm ? `hm${this.hm.nx}x${this.hm.ny}:${this.hm.z.length}` : '');
+    const key = JSON.stringify(d.stock) + JSON.stringify(d.vectors) + (this.hm ? `hm${this.hm.nx}x${this.hm.ny}:${this.hm.z.length}` : '') + `r${this.reliefVersion}`;
     if (key === this.lastKey) return;
     const firstTime = this.lastKey === '';
     const stockChanged = !this.lastKey.startsWith(JSON.stringify(d.stock));
     this.lastKey = key;
     this.content.clear();
     const s = d.stock;
-    if (this.hm) {
-      // simulated surface + a thin base so through-cuts read as holes
-      this.content.add(this.buildHeightmapMesh(this.hm));
+    const surf = this.hm ?? this.relief;
+    if (surf) {
+      // simulated (or modelled relief) surface + a thin base so through-cuts read as holes
+      this.content.add(this.buildHeightmapMesh(surf, this.hm ? 'min' : 'avg'));
       const base = new THREE.Mesh(new THREE.BoxGeometry(s.width, s.height, 0.002), new THREE.MeshStandardMaterial({ color: 0x555555 }));
       base.position.set(s.width / 2, s.height / 2, -s.thickness - 0.002);
       this.content.add(base);
@@ -123,7 +143,7 @@ export class View3D {
       this.content.add(box);
     }
     const mat = new THREE.LineBasicMaterial({ color: 0x1565c0 });
-    for (const v of this.hm ? [] : d.vectors) {
+    for (const v of surf ? [] : d.vectors) {
       if (v.hidden) continue;
       for (const c of geom.contours(v) ?? []) {
         const pts = c.points.map(([x, y]) => new THREE.Vector3(x, y, 0.002));

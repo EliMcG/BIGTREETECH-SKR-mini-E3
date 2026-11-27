@@ -18,7 +18,7 @@ export interface AppState {
   autosave: boolean;
   view: '2d' | '3d';
   /** right-hand panel tab */
-  panel: 'design' | 'toolpaths';
+  panel: 'design' | 'relief' | 'toolpaths';
   message?: { text: string; kind: 'info' | 'warn' | 'error'; at: number };
 }
 
@@ -135,7 +135,7 @@ class Store {
     this.state.view = v;
     this.emit('view');
   }
-  setPanel(p: 'design' | 'toolpaths'): void {
+  setPanel(p: AppState['panel']): void {
     this.state.panel = p;
     this.emit('panel');
   }

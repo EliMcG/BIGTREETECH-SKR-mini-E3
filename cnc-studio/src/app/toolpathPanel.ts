@@ -199,6 +199,7 @@ async function doExport(): Promise<void> {
       store.toast(`Could not save ${f.name}: ${(e as Error).message}`, 'error');
     }
   }
+  store.toast(`G-code saved: ${saved.length} file(s), verified.`);
   const list = h('ol', { class: 'files' });
   r.files.forEach((f) => {
     const url = URL.createObjectURL(new Blob([f.text], { type: 'text/plain' }));

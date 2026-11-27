@@ -12,6 +12,21 @@ import { writeGcode, verifyGcode } from '../core/cam/gcode';
 import { estimateSeconds } from '../core/cam/estimate';
 import { createHeightMap, simulate } from '../core/cam/sim';
 import { defaultCam } from '../core/design';
+import { computeRelief, HeightmapComponent } from '../core/relief';
+import type { RGBAImage } from '../core/trace';
+
+const decoded = new Map<string, RGBAImage>();
+async function decodeImages(d: Design): Promise<void> {
+  for (const c of d.components) {
+    if (c.type !== 'heightmap' || decoded.has(c.dataUrl)) continue;
+    const bmp = await createImageBitmap(await (await fetch(c.dataUrl)).blob());
+    const cv = new OffscreenCanvas(bmp.width, bmp.height);
+    const ctx = cv.getContext('2d')!;
+    ctx.drawImage(bmp, 0, 0);
+    const id = ctx.getImageData(0, 0, bmp.width, bmp.height);
+    decoded.set(c.dataUrl, { width: id.width, height: id.height, data: id.data });
+  }
+}
 
 let fontList: FontInfo[] | null = null;
 const loaded = new Map<string, Font>();
@@ -40,9 +55,15 @@ function strip(results: ToolpathResult[]) {
 }
 
 self.onmessage = async (e: MessageEvent) => {
-  const { id, kind, design, baseName } = e.data as { id: number; kind: 'plan' | 'export' | 'simulate'; design: Design; baseName?: string };
+  const { id, kind, design, baseName } = e.data as { id: number; kind: 'plan' | 'export' | 'simulate' | 'relief'; design: Design; baseName?: string };
   try {
     await ensureFonts(design);
+    if (kind === 'relief') {
+      await decodeImages(design);
+      const r = computeRelief(design, { fonts, images: (c: HeightmapComponent) => decoded.get(c.dataUrl) });
+      (self as any).postMessage({ id, ok: true, map: r.map, warnings: r.warnings }, [r.map.h.buffer]);
+      return;
+    }
     const results = generateAll(design, fonts);
     const checks = runChecks(design, results);
     const cam = { ...defaultCam(), ...(design.cam ?? {}) };

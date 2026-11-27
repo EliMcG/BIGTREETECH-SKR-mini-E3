@@ -323,18 +323,19 @@ function objectsSection(): HTMLElement {
   return section(`Objects (${design.vectors.length + design.images.length})`, list);
 }
 
-export function buildRightPanel(el: HTMLElement, canvas: DesignCanvas, renderToolpaths: (into: HTMLElement) => void): void {
+export function buildRightPanel(el: HTMLElement, canvas: DesignCanvas, renderToolpaths: (into: HTMLElement) => void, renderRelief: (into: HTMLElement) => void): void {
   const tabs = h('div', { class: 'tabs' });
   const body = h('div', { class: 'panel-body' });
   el.append(tabs, body);
   const render = () => {
     tabs.innerHTML = '';
-    for (const [id, label] of [['design', 'Design'], ['toolpaths', 'Toolpaths']] as const) {
+    for (const [id, label] of [['design', 'Design'], ['relief', '3D Relief'], ['toolpaths', 'Toolpaths']] as const) {
       tabs.append(h('button', { class: 'tab' + (store.state.panel === id ? ' active' : ''), onclick: () => store.setPanel(id) }, label));
     }
     rebuildKeepingFocus(body, () => {
       body.innerHTML = '';
       if (store.state.panel === 'toolpaths') return renderToolpaths(body);
+      if (store.state.panel === 'relief') return renderRelief(body);
       const sel = selectionSection(canvas);
       if (sel) body.append(sel);
       body.append(stockSection(store.state.design, canvas), objectsSection());

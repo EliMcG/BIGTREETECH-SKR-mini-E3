@@ -46,7 +46,8 @@ Files live in the projects folder (default `cnc-studio/projects/`; set the
 | `stock` | the material blank (see below) |
 | `vectors` | 2D shapes and text, drawn in list order (last = on top) |
 | `images` | reference pictures (guides only, never cut) |
-| `components` | 3D relief components (Stage 3) |
+| `components` | 3D relief components, applied in list order |
+| `relief` | relief model settings |
 | `tools` | cutting tools available to this design |
 | `toolpaths` | machining operations, cut in list order |
 | `cam` | machining settings (safe height etc.) |
@@ -161,6 +162,54 @@ text into outlines.
 ```
 A picture shown under the drawing as a guide. It is never machined. The image
 data is stored inside the file so the project stays a single file.
+
+## `components` (3D relief)
+
+The relief model is a height map (inches above the model's base) built by
+applying the components in list order. Every component has `id`, `name`,
+`type`, and optionally `hidden`.
+
+### `shape`: closed vectors become a sculpted 3D form
+```json
+{ "id": "rc-star", "name": "Domed star", "type": "shape", "vectorIds": ["star"],
+  "profile": "round", "angle": 70, "heightMode": "scale", "height": 0.45, "base": 0,
+  "mode": "add", "smooth": 0 }
+```
+| field | meaning |
+|---|---|
+| `profile` | `round` (dome: circular arc from the edge), `angled` (straight slope), `flat` (plateau at `height`) |
+| `angle` | round: start angle at the edge, 1–90° (90 = full dome, lower = softer and flatter). Angled: slope of the sides, 1–89° |
+| `heightMode` | `natural`: height comes from the shape's width, so wide parts rise higher, like a real carving. `limit`: same, but capped at `height`. `scale`: stretched so the highest point is exactly `height` |
+| `height` | inches (needed for limit / scale / flat) |
+| `base` | raise the whole shape on a flat plinth this high |
+| `mode` | `add` (stack on top of what's there), `subtract` (carve into it), `merge` (keep whichever is higher) |
+| `smooth` | soften this component with a blur of this radius (inches) |
+
+Heights are measured from the exact outline, so domes are smooth. Each
+separate piece (e.g. each letter) gets its own dome.
+
+### `heightmap`: grayscale picture
+```json
+{ "id": "rc-h", "name": "Leaf", "type": "heightmap", "dataUrl": "data:image/png;base64,...",
+  "x": 1, "y": 1, "width": 6, "height": 4, "maxHeight": 0.25, "invert": false, "mode": "merge" }
+```
+White = `maxHeight`, black = 0, transparent = 0. `invert` flips it. `x, y` is the lower-left corner.
+
+### `smooth`: blend joints
+```json
+{ "id": "rc-s", "name": "Blend", "type": "smooth", "vectorIds": ["blend-area"], "radius": 0.08 }
+```
+Blurs the model built so far inside the given shapes, fading out at their edges.
+An empty `vectorIds` smooths the whole model.
+
+## `relief`
+```json
+"relief": { "resolution": 0.01, "depth": 0.6 }
+```
+`resolution` = grid cell size in inches (0.005 fine … 0.04 draft). `depth` =
+how far below the stock top the model's base sits. If omitted, it's the model's
+own height, so the highest point touches the stock top and the background is
+cut down to the base.
 
 ## `tools`
 

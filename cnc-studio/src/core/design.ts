@@ -9,6 +9,8 @@
  */
 import { PROVERXL_6050_PLUS } from './machine';
 import { Tool, cloneDefaultTools, validateTool } from './tools';
+import type { ReliefComponent, ReliefSettings } from './relief';
+import { validateComponent } from './relief';
 
 export const FORMAT_ID = 'cnc-studio-design';
 export const FORMAT_VERSION = 1;
@@ -232,8 +234,10 @@ export interface Design {
   stock: Stock;
   vectors: Vector[];
   images: ImageRef[];
-  /** Stage 3: 3D relief components (kept as-is until then) */
-  components: Record<string, unknown>[];
+  /** 3D relief components, applied in list order */
+  components: ReliefComponent[];
+  /** relief grid settings */
+  relief?: ReliefSettings;
   /** cutting tools available to this design */
   tools: Tool[];
   /** machining operations, in cutting order */
@@ -379,6 +383,17 @@ export function validateDesign(obj: unknown): ValidationIssue[] {
       else ids.add(im.id);
       if (typeof im?.dataUrl !== 'string' || !im.dataUrl.startsWith('data:image/')) err(`${p}.dataUrl`, 'dataUrl must be a data:image/... URL');
       for (const k of ['x', 'y', 'width', 'height']) if (!isNum(im?.[k])) err(`${p}.${k}`, `${k} must be a number`);
+    });
+  }
+  if (Array.isArray(d.components)) {
+    const cids = new Set<string>();
+    d.components.forEach((c: any, i: number) => {
+      for (const m of validateComponent(c)) err(`components[${i}]`, m);
+      if (typeof c?.id === 'string') {
+        if (cids.has(c.id) || ids.has(c.id)) err(`components[${i}].id`, `duplicate id "${c.id}"`);
+        cids.add(c.id);
+      }
+      if (Array.isArray(c?.vectorIds)) for (const vid of c.vectorIds) if (!ids.has(vid)) warn(`components[${i}].vectorIds`, `vector "${vid}" no longer exists`);
     });
   }
   const toolIds = new Set<string>();
