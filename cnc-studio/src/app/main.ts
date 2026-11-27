@@ -4,7 +4,7 @@ import { Design, createDesign, parseDesign, serializeDesign } from '../core/desi
 import { formatLength } from '../core/units';
 import { api } from './api';
 import { DesignCanvas } from './canvas';
-import { downloadDesign, importImageFile, newProjectDialog, openProjectDialog, pasteImageFromClipboard, saveAsDialog, traceDialog, uploadDesign } from './dialogs';
+import { downloadDesign, importImageFile, modal, newProjectDialog, openProjectDialog, pasteImageFromClipboard, saveAsDialog, traceDialog, uploadDesign } from './dialogs';
 import { button, h } from './dom';
 import { fonts } from './fontsClient';
 import { geom } from './geomCache';
@@ -88,12 +88,43 @@ function moreMenu(): void {
     { class: 'menu' },
     button('Download design file (.json)', () => { downloadDesign(store.state.design, store.state.fileName); close(); }),
     button('Load design file from disk…', () => { uploadDesign((d, name) => { store.load(d, name); canvas.fit(); void store.save(name); }); close(); }),
+    button('Projects folder…', () => { close(); void projectsFolderDialog(); }),
     button('Re-scan fonts', async () => { close(); fonts.list = await api.rescanFonts(); fonts.version++; store.emit('fonts'); store.toast(`${fonts.list.length} fonts found.`); }),
     button('Keyboard shortcuts', () => { close(); store.toast('V select · R rect · C circle · P polygon · L line · B curve · T text · H pan · Del delete · Ctrl+D duplicate · arrows nudge 1/16" (Shift 1/4") · Ctrl+Z/Y undo/redo · Ctrl+S save · F zoom to stock · Esc cancel'); }),
   );
   const close = () => menu.remove();
   document.body.append(menu);
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target as Node)) close(); }, { once: true }), 0);
+}
+
+async function projectsFolderDialog(): Promise<void> {
+  const info = await api.info();
+  const inp = h('input', { type: 'text', value: info.projectsDir }) as HTMLInputElement;
+  inp.addEventListener('keydown', (e) => e.stopPropagation());
+  const m = modal(
+    'Projects folder',
+    h(
+      'div',
+      {},
+      h('p', {}, 'Your projects, tool library, machines and G-code are kept in this folder:'),
+      inp,
+      h('p', { class: 'hint' }, 'To share designs between two computers, use a synced folder (for example OneDrive) and set the same folder on both. Restart CNC Studio after changing it.'),
+    ),
+    [
+      button('Cancel', () => m.close()),
+      button('Save', async () => {
+        try {
+          const r = await fetch('/api/settings', { method: 'PUT', body: JSON.stringify({ projectsDir: inp.value }) });
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error);
+          m.close();
+          store.toast(j.restartNeeded ? 'Saved. Close CNC Studio and start it again to use the new folder.' : 'Saved.');
+        } catch (e) {
+          store.toast((e as Error).message, 'error');
+        }
+      }, { class: 'primary' }),
+    ],
+  );
 }
 
 async function saveNow(): Promise<void> {

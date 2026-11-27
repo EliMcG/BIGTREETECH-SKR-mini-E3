@@ -12,34 +12,52 @@ and works in **inches**.
 > See [PROGRESS.md](PROGRESS.md). First cuts: [TEST-SIGN.md](examples/TEST-SIGN.md) (wood) and
 > [TEST-RELIEF.md](examples/TEST-RELIEF.md) (foam).
 
-## Run it on your laptop / shop PC
+## Install (the easy way)
 
-You only need to do steps 1–3 once.
+### Windows
+1. Download **[CNC-Studio-Setup.bat](https://raw.githubusercontent.com/EliMcG/BIGTREETECH-SKR-mini-E3/refs/heads/claude/cnc-design-cam-app-cyv7jh/cnc-studio/installer/CNC-Studio-Setup.bat)**
+   (right-click the link, **Save link as…**, save to Downloads).
+2. Double-click it. If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway**.
+   (The file is a plain-text script, so it isn't "signed" like store apps; you can open it in Notepad to read it.)
+3. It installs Node.js if needed (click **Yes** if Windows asks), downloads CNC Studio, and asks two
+   questions: connect Claude? start now? Press Enter for yes.
+4. From then on use the **CNC Studio** icon on the Desktop or in the Start menu.
 
-1. **Install Node.js** (the engine the app runs on), version 20 or newer.
-   * **Windows / Mac:** go to <https://nodejs.org>, download the **LTS** version, install with the default options.
-   * **Linux (Ubuntu, Mint, Debian):** open a terminal and run
-     `curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -` and then `sudo apt-get install -y nodejs`.
-     (Your distro's own `nodejs` package is often too old. Check with `node -v`.)
-2. **Install Git:** Windows/Mac: <https://git-scm.com/downloads> (default options). Linux: `sudo apt-get install -y git`.
-3. **Get the app.** Open a terminal (Windows: press Start, type `cmd`, press Enter.
-   Mac: open *Terminal*. Linux: Ctrl+Alt+T) and paste these lines one at a time:
-   ```
+**Updating:** Start menu → **CNC Studio → Update CNC Studio** (or run the setup file again).
+Your projects are never touched.
+
+### Mac / Linux
+Install Node.js LTS from <https://nodejs.org>, then in a Terminal:
+```
+curl -fsSL https://raw.githubusercontent.com/EliMcG/BIGTREETECH-SKR-mini-E3/refs/heads/claude/cnc-design-cam-app-cyv7jh/cnc-studio/installer/install.sh | bash
+```
+It adds a **CNC Studio** launcher (Mac: on the Desktop; Linux: in the applications menu).
+
+### Where things go
+* The program: `%LOCALAPPDATA%\Programs\CNC Studio` (Windows), `~/Applications/CNC Studio` (Mac), `~/.local/share/cnc-studio` (Linux).
+* **Your projects, tool library, machines and G-code: `Documents\CNC Studio`.**
+  To share designs between two computers, point both at the same synced folder (e.g. OneDrive):
+  in the app, **⋯ → Projects folder…**, then restart CNC Studio.
+
+### Using it on a second computer
+Run the same setup file there. To bring your designs, bits and machines, copy the
+`Documents\CNC Studio` folder across, or use a shared OneDrive folder as above.
+
+## Developer install (git)
+
+Only needed if you want to work on the code.
+
+1. Install **Node.js** 20+ and **Git**.
+2. ```
    git clone https://github.com/EliMcG/BIGTREETECH-SKR-mini-E3.git
    cd BIGTREETECH-SKR-mini-E3
    git checkout claude/cnc-design-cam-app-cyv7jh
    cd cnc-studio
    npm install
-   ```
-4. **Start it** (every time):
-   ```
-   cd BIGTREETECH-SKR-mini-E3/cnc-studio
    npm start
    ```
-   Chrome opens at <http://127.0.0.1:5178>. If it doesn't, open that address yourself.
-   Leave the terminal window open while you work. Close it (or press Ctrl+C) to stop the app.
-
-**To get updates later:** in the `cnc-studio` folder run `git pull` and then `npm install`.
+   `npm start` opens <http://127.0.0.1:5178> (or just opens the browser if it's already running).
+   Keep the window open while you work; close it to stop CNC Studio.
 
 ## Use it from the Claude desktop app
 
@@ -48,10 +66,11 @@ Step-by-step: [CLAUDE_SETUP.md](CLAUDE_SETUP.md).
 
 ## Where your projects are saved
 
-In `cnc-studio/projects/` as `.cnc.json` files. Autosave is on by default.
+In `Documents\CNC Studio` (installed version) or `cnc-studio/projects/` (developer install), as
+`.cnc.json` files. Autosave is on by default. Change it with **⋯ → Projects folder…**.
 The format is documented in [DESIGN_FORMAT.md](DESIGN_FORMAT.md).
-To use another folder, start the app with the `CNC_PROJECTS_DIR` environment
-variable set to that folder.
+The folder is stored in `cnc-studio.config.json` in the program folder. The
+`CNC_PROJECTS_DIR` environment variable overrides it.
 
 ## Making G-code (signs)
 

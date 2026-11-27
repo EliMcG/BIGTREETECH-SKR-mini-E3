@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Personal CNC design + CAM app (signs, V-carve, 3D reliefs) for a GRBL router",
   "scripts": {
-    "start": "vite --open",
+    "start": "node scripts/start.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",

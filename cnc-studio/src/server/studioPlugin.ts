@@ -16,7 +16,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin, ViteDevServer } from 'vite';
 import chokidar from 'chokidar';
 import { FontRegistry } from './fontScan';
-import { CONTROL_FILE, PROJECT_EXT, ProjectStore, projectsDirFromEnv } from './projectStore';
+import { CONTROL_FILE, PROJECT_EXT, ProjectStore, projectsDirFromEnv, readConfig, writeConfig } from './projectStore';
 import { parseDesign } from '../core/design';
 import { validateTool } from '../core/tools';
 import { defaultMachines, validateMachine } from '../core/machine';
@@ -98,7 +98,15 @@ export function studioPlugin(): Plugin {
         if (!req.url?.startsWith('/api/')) return next();
         const url = new URL(req.url, 'http://localhost');
         try {
-          if (url.pathname === '/api/info') return sendJson(res, 200, { projectsDir: store.dir, platform: process.platform });
+          if (url.pathname === '/api/info') return sendJson(res, 200, { projectsDir: store.dir, platform: process.platform, appRoot });
+          if (url.pathname === '/api/settings' && req.method === 'PUT') {
+            const body = JSON.parse(await readBody(req));
+            const dir = typeof body.projectsDir === 'string' ? body.projectsDir.trim() : '';
+            if (!dir || !path.isAbsolute(dir)) return sendJson(res, 400, { error: 'Please give a full folder path, e.g. C:\\Users\\you\\OneDrive\\CNC Studio' });
+            fs.mkdirSync(dir, { recursive: true });
+            writeConfig(appRoot, { ...readConfig(appRoot), projectsDir: dir });
+            return sendJson(res, 200, { ok: true, restartNeeded: path.resolve(dir) !== store.dir });
+          }
           if (url.pathname === '/api/projects') return sendJson(res, 200, store.list());
           if (url.pathname === '/api/project') {
             const name = url.searchParams.get('name') ?? '';

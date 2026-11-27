@@ -10,16 +10,12 @@ Everything stays on your computer. Claude edits your project files through a sma
 
 ## One-time setup (Windows)
 
-You need CNC Studio installed first (see [README.md](README.md), steps 1–3).
-
 1. **Install the Claude desktop app:** <https://claude.ai/download>. Sign in with your Pro account.
-2. **Connect CNC Studio.** Open a Command Prompt (Start, type `cmd`, Enter) and run:
-   ```
-   cd %USERPROFILE%\BIGTREETECH-SKR-mini-E3\cnc-studio
-   npm run setup-claude
-   ```
-   (Use the folder where you cloned it if it's somewhere else.) You should see
-   `Updated ...\Claude\claude_desktop_config.json`. Your old settings are kept, plus a `.backup` copy.
+2. **Connect CNC Studio:** the CNC Studio installer asks *"Connect CNC Studio to the Claude desktop
+   app?"* Answer yes. (If you installed Claude afterwards, run **Update CNC Studio** from the Start
+   menu and answer yes this time. Developer install: run `npm run setup-claude` in the `cnc-studio` folder.)
+   It adds CNC Studio to `%APPDATA%\Claude\claude_desktop_config.json`, keeping your other
+   settings plus a `.backup` copy.
 3. **Restart Claude completely:** right-click the Claude icon near the clock → **Quit**, then open
    Claude again. Closing the window is not enough.
 4. **Check it's connected:** in a new chat, click the **+** / tools button under the message box.
@@ -27,7 +23,7 @@ You need CNC Studio installed first (see [README.md](README.md), steps 1–3).
 
 ## Use it
 
-1. Start CNC Studio (`npm start` in the `cnc-studio` folder) so you can watch the changes live.
+1. Start CNC Studio (the **CNC Studio** icon) so you can watch the changes live.
 2. In Claude, describe what you want. For example:
    * *"Make a new 18 by 10 by 3/4 inch pine sign called smith-sign. 'Smith Family' in Lobster,
      2 inches tall, 'EST. 2026' in Oswald under it, a rounded border, V-carve the text with the
@@ -57,11 +53,11 @@ You need CNC Studio installed first (see [README.md](README.md), steps 1–3).
 
 ## If it doesn't show up
 
-* Run `npm run setup-claude` again and read what it prints. It shows the exact program and file it registered.
+* Run **Update CNC Studio** again and answer yes to the Claude question; read what it prints.
 * Make sure you **quit** Claude (tray icon → Quit), not just closed the window.
 * Claude's logs: `%APPDATA%\Claude\logs\mcp-server-cnc-studio.log`.
-* Test the helper on its own: `npm run mcp` should print `[cnc-studio] MCP server ready` and then wait
-  (press Ctrl+C to stop). If it shows an error instead, run `npm install` in the `cnc-studio` folder.
+* Test the helper on its own: in the program folder (`%LOCALAPPDATA%\Programs\CNC Studio`) run
+  `node mcp.mjs`. It should print `[cnc-studio] MCP server ready` and wait (Ctrl+C to stop).
 
 ## Mac / Linux
 

@@ -67,9 +67,30 @@ export class ProjectStore {
   }
 }
 
-/** Projects folder: $CNC_PROJECTS_DIR, else <app>/projects. */
+/** App settings file written by the installer / the app's settings menu. */
+export const CONFIG_FILE = 'cnc-studio.config.json';
+
+export interface AppConfig {
+  /** where projects, tool library, machines and G-code are kept */
+  projectsDir?: string;
+}
+
+export function readConfig(appRoot: string): AppConfig {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(appRoot, CONFIG_FILE), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+export function writeConfig(appRoot: string, cfg: AppConfig): void {
+  fs.writeFileSync(path.join(appRoot, CONFIG_FILE), JSON.stringify(cfg, null, 2));
+}
+
+/** Projects folder: $CNC_PROJECTS_DIR, else the config file's projectsDir, else <app>/projects. */
 export function projectsDirFromEnv(appRoot: string): string {
-  return path.resolve(process.env.CNC_PROJECTS_DIR || path.join(appRoot, 'projects'));
+  const fromCfg = readConfig(appRoot).projectsDir;
+  return path.resolve(process.env.CNC_PROJECTS_DIR || fromCfg || path.join(appRoot, 'projects'));
 }
 
 /** File the MCP server writes to ask the open app to switch projects. */

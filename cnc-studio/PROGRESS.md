@@ -74,6 +74,14 @@ Read this first when picking the project up in a new session.
 * `src/server/images.ts`: pngjs / jpeg-js decode, own PNG encoder, picture sources = file path / http(s) / data URL (downscaled to ≤ 1000 px). Heightmap components now decode in Node.
 * `scripts/setup-claude.mjs` (`npm run setup-claude`): merges `mcpServers["cnc-studio"] = { command: <node.exe full path>, args: [<abs mcp.mjs>] }` into claude_desktop_config.json (Windows %APPDATA%\Claude, plus a Microsoft Store package folder if present; Mac; Linux), with a .backup. Docs: `CLAUDE_SETUP.md`.
 
+## Installer (session 1, after Stage 5)
+
+* `installer/CNC-Studio-Setup.bat` (CRLF) downloads and runs `installer/windows/install.ps1` from raw.githubusercontent (branch hard-coded in both files plus install.sh: **update them if the branch is merged or renamed**). install.ps1: Node ≥ 20 via winget, else the nodejs.org MSI → download the branch zip from codeload → robocopy /MIR to `%LOCALAPPDATA%\Programs\CNC Studio`, keeping node_modules, projects and cnc-studio.config.json → `node installer/setup.mjs`.
+* `installer/setup.mjs` (all OS, tested): projects folder = Documents/CNC Studio, written to `cnc-studio.config.json` and read by `projectsDirFromEnv` (env > config > app/projects); migrates an old app/projects; npm install; icons (Windows .lnk via WScript.Shell → `installer/windows/start.cmd`, plus "Update CNC Studio"; Mac `.command`; Linux `.desktop`); optional `setup-claude`.
+* `scripts/start.mjs` = `npm start` and the icon: if CNC Studio already answers on :5178 (checks for the projectsDir JSON) it just opens the browser; otherwise it starts Vite, opens the browser when ready, and kills Vite when it is closed.
+* `installer/install.sh` for Mac/Linux (curl | bash). App setting **⋯ → Projects folder…** (PUT /api/settings) for a shared OneDrive folder.
+* **install.ps1 has NOT been run on real Windows** (no PowerShell in the cloud sandbox). Everything after the file copy is in setup.mjs, which is tested. Ask the user how the first Windows install went.
+
 ## Testing
 
 * `npm test`: 92 unit tests (the 63 from Stage 1 plus CAM, the test-sign example and a V-carve close-up render; see below). Stage 1 covers: (units parsing, path parse/serialize, exact shape dimensions/areas, borders incl. true offset of double borders, text height/alignment/kerning/multiline, tracing accuracy, design validation, machine zero, font scanning).
@@ -101,3 +109,4 @@ Read this first when picking the project up in a new session.
 * **Session 1, continued:** Stage 3 built and tested: 111 unit tests + 28 UI checks. Found and fixed: Escape didn't close dialogs unless they had focus; thin relief shapes had pixel-step jaggies (now exact outline distance + averaged display mesh); stale "Writing G-code…" status.
 * **Session 1, continued:** Stage 4 + machines + tool library built and tested: 127 unit tests + 35 UI checks. Found and fixed: the foam relief was too tall for the 1/8" ball nose's flutes (the check caught it); the simulator's cell snapping gave false gouges on steep slopes; the 2D view lost its zoom when a project was opened in the 3D view.
 * **Session 1, continued:** Stage 5 built and tested: 133 unit tests + 38 UI checks. The user confirmed the shop PC runs Windows and the SKR printer files are to be ignored. Waiting on the user to run `npm run setup-claude` and try it in Claude Desktop.
+* **Session 1, continued:** one-click installer (Windows .bat → PowerShell; Mac/Linux install.sh), Desktop / Start-menu icons, an Update shortcut, projects moved to Documents\CNC Studio, a Projects-folder setting for OneDrive sharing, and a start script that won't start twice. The user wants it on their girlfriend's computer too.
