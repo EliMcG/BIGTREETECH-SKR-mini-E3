@@ -24,7 +24,7 @@ Read this first when picking the project up in a new session.
 
 ## Architecture decisions
 
-* `cnc-studio/` subfolder of this repo. **The rest of the repo (BIGTREETECH SKR firmware/hardware) is an old 3D-printer project: ignore it and never modify it** (user, session 1). Branch: `claude/cnc-design-cam-app-cyv7jh`.
+* `cnc-studio/` subfolder of this repo. The old BIGTREETECH SKR 3D-printer files (firmware/, hardware/, .github/) were **deleted from this branch at the user's request** (session 1). The repo is a GitHub fork named BIGTREETECH-SKR-mini-E3; `master` still has the old printer files. Branch: `claude/cnc-design-cam-app-cyv7jh`.
 * TypeScript + Vite 8, Three.js. One command: `npm start`. Node ≥ 20.
 * **The design file is the single source of truth.** The app autosaves (600 ms debounce) to `projects/<name>.cnc.json`. The Vite plugin `src/server/studioPlugin.ts` watches the folder with chokidar and pushes `studio:file-changed` to the browser when a change didn't come from the app (content hash compare in `ProjectStore`). The browser reloads it, keeping undo history. **Stage 5's MCP server should just edit the file through `src/core` + `ProjectStore`, and the app picks the change up automatically.**
 * `src/core/` = pure TS (no DOM, no fs): units, geometry, path data, shapes, text layout, tracing, design model/validation, machine zero. It runs in the browser and in Node (tests, future MCP server).
@@ -110,3 +110,4 @@ Read this first when picking the project up in a new session.
 * **Session 1, continued:** Stage 4 + machines + tool library built and tested: 127 unit tests + 35 UI checks. Found and fixed: the foam relief was too tall for the 1/8" ball nose's flutes (the check caught it); the simulator's cell snapping gave false gouges on steep slopes; the 2D view lost its zoom when a project was opened in the 3D view.
 * **Session 1, continued:** Stage 5 built and tested: 133 unit tests + 38 UI checks. The user confirmed the shop PC runs Windows and the SKR printer files are to be ignored. Waiting on the user to run `npm run setup-claude` and try it in Claude Desktop.
 * **Session 1, continued:** one-click installer (Windows .bat → PowerShell; Mac/Linux install.sh), Desktop / Start-menu icons, an Update shortcut, projects moved to Documents\CNC Studio, a Projects-folder setting for OneDrive sharing, and a start script that won't start twice. The user wants it on their girlfriend's computer too.
+* **Session 1, continued:** at the user's request, deleted the old 3D-printer files (firmware/, hardware/, .github/, about 110 MB, 3,594 files) from this branch, and replaced the top-level README and .gitignore with CNC Studio ones.
