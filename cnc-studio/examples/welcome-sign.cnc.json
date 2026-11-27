@@ -1,0 +1,18 @@
+{
+  "format": "cnc-studio-design",
+  "version": 1,
+  "name": "Welcome sign",
+  "units": "in",
+  "stock": { "width": 16, "height": 8, "thickness": 0.75, "material": "Pine", "zeroXY": "lower-left", "zeroZ": "top" },
+  "vectors": [
+    { "id": "border", "name": "Border", "type": "border", "x": 0.5, "y": 0.5, "width": 15, "height": 7, "style": "scalloped", "corner": 0.75, "double": 0.25 },
+    { "id": "title", "type": "text", "text": "Welcome", "font": "Lobster", "style": "Regular", "size": 2.25, "x": 8, "y": 3.6, "align": "center" },
+    { "id": "sub", "type": "text", "text": "EST. 2026", "font": "Oswald", "style": "Medium", "size": 0.7, "x": 8, "y": 1.6, "align": "center", "letterSpacing": 0.05 },
+    { "id": "star-l", "type": "polygon", "cx": 2.4, "cy": 4.4, "r": 0.6, "sides": 5, "starInner": 0.42 },
+    { "id": "star-r", "type": "polygon", "cx": 13.6, "cy": 4.4, "r": 0.6, "sides": 5, "starInner": 0.42 }
+  ],
+  "images": [],
+  "components": [],
+  "tools": [],
+  "toolpaths": []
+}

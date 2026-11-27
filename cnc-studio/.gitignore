@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.font-cache.json
+*.tmp
+test-output/
