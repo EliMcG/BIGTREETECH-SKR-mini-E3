@@ -26,6 +26,11 @@ export const api = {
     fetch(`/api/project?name=${encodeURIComponent(name)}`, { method: 'PUT', body: text, headers: { 'Content-Type': 'application/json' } }).then((r) =>
       j<{ ok: boolean; name: string }>(r),
     ),
+  saveGcode: (project: string, file: string, text: string) =>
+    fetch(`/api/gcode?project=${encodeURIComponent(project)}&file=${encodeURIComponent(file)}`, { method: 'PUT', body: text }).then((r) => j<{ ok: boolean; path: string }>(r)),
+  getToolLibrary: () => fetch('/api/tool-library').then((r) => j<import('../core/tools').Tool[] | null>(r)),
+  saveToolLibrary: (tools: import('../core/tools').Tool[]) =>
+    fetch('/api/tool-library', { method: 'PUT', body: JSON.stringify(tools) }).then((r) => j<{ ok: boolean }>(r)),
   listFonts: () => fetch('/api/fonts').then((r) => j<FontInfo[]>(r)),
   rescanFonts: () => fetch('/api/fonts/rescan', { method: 'POST' }).then((r) => j<FontInfo[]>(r)),
   fontBytes: (id: string) => fetch(`/api/font?id=${encodeURIComponent(id)}`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('font not found')))),

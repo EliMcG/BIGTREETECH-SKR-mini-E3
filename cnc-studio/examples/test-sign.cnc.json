@@ -1,0 +1,34 @@
+{
+  "format": "cnc-studio-design",
+  "version": 1,
+  "name": "Test sign",
+  "units": "in",
+  "notes": "Scrap test for Stage 2. Stock: a 12 in piece of 1x6 pine (actual 5.5 x 0.75 in). Zero X/Y at the lower-left corner of the board, Z on the top surface. Screw or clamp the board OUTSIDE the cut-out line. File 1 = 60 deg V-bit (text + border). File 2 = 1/4 in flat end mill (pockets, holes, cut-out with tabs).",
+  "stock": { "width": 12, "height": 5.5, "thickness": 0.75, "material": "Pine 1x6", "zeroXY": "lower-left", "zeroZ": "top" },
+  "vectors": [
+    { "id": "outline", "name": "Cut-out outline", "type": "rect", "x": 0.5, "y": 0.5, "width": 11, "height": 4.5, "cornerRadius": 0.5 },
+    { "id": "border", "name": "Border", "type": "border", "x": 0.9, "y": 0.9, "width": 10.2, "height": 3.7, "style": "notched", "corner": 0.35 },
+    { "id": "title", "name": "Title", "type": "text", "text": "CNC TEST", "font": "Roboto Slab", "style": "Bold", "size": 1.0, "x": 6, "y": 2.25, "align": "center" },
+    { "id": "pocket-l", "name": "Left pocket", "type": "ellipse", "cx": 1.75, "cy": 2.75, "rx": 0.4, "ry": 0.4 },
+    { "id": "pocket-r", "name": "Right pocket", "type": "ellipse", "cx": 10.25, "cy": 2.75, "rx": 0.4, "ry": 0.4 },
+    { "id": "hole-l", "name": "Left hole", "type": "ellipse", "cx": 1.75, "cy": 2.75, "rx": 0.125, "ry": 0.125 },
+    { "id": "hole-r", "name": "Right hole", "type": "ellipse", "cx": 10.25, "cy": 2.75, "rx": 0.125, "ry": 0.125 }
+  ],
+  "images": [],
+  "components": [],
+  "tools": [
+    { "id": "em-250", "name": "1/4\" flat end mill", "type": "flat", "diameter": 0.25, "fluteLength": 1, "flutes": 2, "rpm": 10000, "feed": 50, "plunge": 15, "stepdown": 0.0625, "stepover": 0.4 },
+    { "id": "em-125", "name": "1/8\" flat end mill", "type": "flat", "diameter": 0.125, "fluteLength": 0.5, "flutes": 2, "rpm": 10000, "feed": 35, "plunge": 10, "stepdown": 0.04, "stepover": 0.4 },
+    { "id": "bn-125", "name": "1/8\" ball nose", "type": "ball", "diameter": 0.125, "fluteLength": 0.5, "flutes": 2, "rpm": 10000, "feed": 40, "plunge": 10, "stepdown": 0.04, "stepover": 0.1 },
+    { "id": "v-60", "name": "60° V-bit", "type": "vbit", "diameter": 0.5, "angle": 60, "tipDiameter": 0, "fluteLength": 0.433, "flutes": 2, "rpm": 10000, "feed": 30, "plunge": 10, "stepdown": 0.1, "stepover": 0.1 },
+    { "id": "v-90", "name": "90° V-bit", "type": "vbit", "diameter": 0.5, "angle": 90, "tipDiameter": 0, "fluteLength": 0.25, "flutes": 2, "rpm": 10000, "feed": 30, "plunge": 10, "stepdown": 0.1, "stepover": 0.1 }
+  ],
+  "toolpaths": [
+    { "id": "tp-text", "name": "V-carve title", "type": "vcarve", "toolId": "v-60", "vectorIds": ["title"], "enabled": true },
+    { "id": "tp-border", "name": "Engrave border", "type": "profile", "toolId": "v-60", "vectorIds": ["border"], "side": "on", "depth": 0.06, "enabled": true },
+    { "id": "tp-pockets", "name": "Round pockets", "type": "pocket", "toolId": "em-250", "vectorIds": ["pocket-l", "pocket-r"], "depth": 0.125, "enabled": true },
+    { "id": "tp-holes", "name": "Hanging holes", "type": "drill", "toolId": "em-250", "vectorIds": ["hole-l", "hole-r"], "depth": 0.5, "peck": 0.125, "enabled": true },
+    { "id": "tp-cutout", "name": "Cut out", "type": "profile", "toolId": "em-250", "vectorIds": ["outline"], "side": "outside", "depth": 0.77, "tabs": { "enabled": true, "count": 4, "width": 0.3, "height": 0.125 }, "ramp": { "enabled": true, "angle": 10 }, "enabled": true }
+  ],
+  "cam": { "safeZ": 0.2, "rapidXY": 150, "rapidZ": 60, "spindleDelay": 3 }
+}

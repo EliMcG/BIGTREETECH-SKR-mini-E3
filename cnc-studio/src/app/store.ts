@@ -17,11 +17,13 @@ export interface AppState {
   saveError?: string;
   autosave: boolean;
   view: '2d' | '3d';
+  /** right-hand panel tab */
+  panel: 'design' | 'toolpaths';
   message?: { text: string; kind: 'info' | 'warn' | 'error'; at: number };
 }
 
 type Listener = (s: AppState, change: ChangeKind) => void;
-export type ChangeKind = 'design' | 'selection' | 'tool' | 'status' | 'view' | 'file' | 'fonts';
+export type ChangeKind = 'design' | 'selection' | 'tool' | 'status' | 'view' | 'file' | 'fonts' | 'panel' | 'cam';
 
 const MAX_UNDO = 200;
 
@@ -34,6 +36,7 @@ class Store {
     saveStatus: 'saved',
     autosave: true,
     view: '2d',
+    panel: 'design',
   };
   private undoStack: Design[] = [];
   private redoStack: Design[] = [];
@@ -131,6 +134,10 @@ class Store {
   setView(v: '2d' | '3d'): void {
     this.state.view = v;
     this.emit('view');
+  }
+  setPanel(p: 'design' | 'toolpaths'): void {
+    this.state.panel = p;
+    this.emit('panel');
   }
   toast(text: string, kind: 'info' | 'warn' | 'error' = 'info'): void {
     this.state.message = { text, kind, at: Date.now() };

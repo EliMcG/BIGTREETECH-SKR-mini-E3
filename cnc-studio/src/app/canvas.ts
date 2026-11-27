@@ -55,6 +55,8 @@ export class DesignCanvas {
   private spaceDown = false;
   options: ToolOptions = { polygonSides: 6, star: false, starInner: 0.5, snap: true, snapStep: 0.0625, lastFont: 'Roboto', lastFontStyle: 'Regular', lastTextSize: 1 };
   onCursor: (p: Vec2) => void = () => {};
+  /** extra drawing on top (toolpath preview) */
+  overlay: ((ctx: CanvasRenderingContext2D, toScreen: (p: Vec2) => Vec2) => void) | null = null;
 
   constructor(private container: HTMLElement) {
     this.el = document.createElement('canvas');
@@ -288,6 +290,7 @@ export class DesignCanvas {
       ctx.restore();
     }
 
+    if (this.overlay) this.overlay(ctx, (p) => this.toScreen(p));
     this.renderToolOverlay(col);
   }
 

@@ -18,6 +18,7 @@ import chokidar from 'chokidar';
 import { FontRegistry } from './fontScan';
 import { PROJECT_EXT, ProjectStore } from './projectStore';
 import { parseDesign } from '../core/design';
+import { validateTool } from '../core/tools';
 
 export function projectsDirFromEnv(appRoot: string): string {
   return path.resolve(process.env.CNC_PROJECTS_DIR || path.join(appRoot, 'projects'));
@@ -103,6 +104,28 @@ export function studioPlugin(): Plugin {
               parseDesign(text); // refuse to save something we couldn't load again
               const saved = store.write(name, text);
               return sendJson(res, 200, { ok: true, name: saved });
+            }
+          }
+          if (url.pathname === '/api/gcode' && req.method === 'PUT') {
+            // G-code goes next to the project: projects/<project>-gcode/<file>.nc
+            const project = (url.searchParams.get('project') ?? 'job').replace(/\.cnc\.json$/, '').replace(/[^\w.-]+/g, '-');
+            const file = (url.searchParams.get('file') ?? '').replace(/[^\w.-]+/g, '-');
+            if (!file.endsWith('.nc')) return sendJson(res, 400, { error: 'file must end in .nc' });
+            const dir = path.join(store.dir, `${project}-gcode`);
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(path.join(dir, file), await readBody(req));
+            return sendJson(res, 200, { ok: true, path: path.join(dir, file) });
+          }
+          if (url.pathname === '/api/tool-library') {
+            const f = path.join(store.dir, 'tool-library.json');
+            if (req.method === 'GET') return sendJson(res, 200, fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null);
+            if (req.method === 'PUT') {
+              const body = await readBody(req);
+              const tools = JSON.parse(body);
+              if (!Array.isArray(tools)) return sendJson(res, 400, { error: 'expected a list of tools' });
+              for (const t of tools) { const e = validateTool(t); if (e.length) return sendJson(res, 400, { error: `${t?.name ?? 'tool'}: ${e[0]}` }); }
+              fs.writeFileSync(f, JSON.stringify(tools, null, 2));
+              return sendJson(res, 200, { ok: true });
             }
           }
           if (url.pathname === '/api/fonts') return sendJson(res, 200, fonts.list().map(({ file, ...f }) => f));

@@ -7,8 +7,8 @@ Read this first when picking the project up in a new session.
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | App shell, stock setup, vector drawing (rect / circle / polygon / line / bezier), text from fonts, image paste + trace, JSON save/load + file watch | ✅ done |
-| 2 | Sign toolpaths: profile (in/out/on, tabs, ramps), pocket, V-carve, drill; tool library with feeds/speeds; GRBL G-code (G20 G90); 2D/3D preview with material removal; safety checks that block export; run-time estimate; G-code parse-back verification; test sign for scrap | ⏭ next |
-| 3 | 3D relief modelling: closed vector → component (Round / Angled / Flat, start angle, height limit / scale-to-height), Add / Subtract / Merge-highest, smoothing, grayscale height-map import, shaded 3D preview | |
+| 2 | Sign toolpaths: profile (in/out/on, tabs, ramps), pocket, V-carve, drill; tool library with feeds/speeds; GRBL G-code (G20 G90); 2D/3D preview with material removal; safety checks that block export; run-time estimate; G-code parse-back verification; test sign for scrap | ✅ done (waiting for the user's scrap test) |
+| 3 | 3D relief modelling: closed vector → component (Round / Angled / Flat, start angle, height limit / scale-to-height), Add / Subtract / Merge-highest, smoothing, grayscale height-map import, shaded 3D preview | ⏭ next |
 | 4 | 3D roughing (flat end mill, stock allowance) + finishing (ball nose, raster 0/90°, stepover) + simulation; test relief for foam | |
 | 5 | MCP server for the Claude desktop app (create/open project, stock, text, shapes/borders, trace, relief components, toolpaths, safety checks, preview, export G-code), live in the app; connection instructions; end-to-end test | |
 
@@ -31,15 +31,32 @@ Read this first when picking the project up in a new session.
 * Tracing (`src/core/trace.ts`): threshold (Otsu auto) → crack-following boundary loops → edge midpoints → RDP (default 1.0 px) → least-squares line refinement that snaps corners to line intersections → optional corner-aware Catmull-Rom curves. Measured accuracy: square within 0.05 px, a 30° rotated square comes back as exactly 4 corners, circles within 0.5 px.
 * Rotation is a per-vector `rotation` field (about the un-rotated bbox centre). Moves and resizes edit the parameters directly. A non-uniform resize of a regular polygon converts it to a path.
 
+## Stage 2 CAM design (src/core/cam/)
+
+* `clip.ts` wraps **clipper-lib 6.4.2** (scale 1e5, ARC_TOL 0.0002"). Regions = rings, outer CCW, holes CW.
+* `regions.ts`: text uses the **non-zero** fill rule (welds overlapping script letters), everything else **even-odd**.
+* `profile.ts`: `LoopWalker` (arc-length parameterisation) handles tabs (raised intervals on passes below the tab top; interval = tab width + bit diameter) and ramps (descend over L = dz/tan(angle), then one full lap at depth). Conventional milling = natural Clipper orientation for inside/pocket, reversed for outside.
+* `pocket.ts`: offset levels in a containment tree, cut post-order (centre outwards). Links between loops stay down only if the straight hop stays inside the tool-centre zone, otherwise the tool retracts.
+* `vcarve.ts`: constant-depth level loops every 0.005" of inset. A loop portion is kept only where the next level isn't within step + 0.3·step (provably exact everywhere except a hair-thin spine ridge ≤ 2·step/tan). Max depth → flat area cleared by `clearToolId` or by the V-bit. **Stay-down linking** between pieces when the hop lies inside the region eroded to the link depth's cut radius (no gouge). This took the test sign's V-carve from 1 h 32 min to about 12 min.
+* `checks.ts`: blocking errors for outside stock, machine travel, depth > thickness + 0.03, flute/cone too short, shape too small for the bit, broken toolpaths, rpm > 10000. Warnings for narrow details, gaps narrower than the bit, part of the bit past the stock edge, etc.
+* `gcode.ts`: one file per tool (GRBL has no tool change), G20 G90 G17 G94, S M3 + G4 dwell, only G0/G1, M5, G0 X0 Y0, M30. `verifyGcode` re-parses and compares every move (4-decimal rounding mirrored exactly).
+* `sim.ts`: height-map stamping of the real tool shapes. It's used by the 3D preview (in `camWorker.ts`) and by the tests to prove pockets are fully cleared, nothing outside is touched, tabs have the right size, and V-carves never exceed the ideal V.
+* UI: CAM runs in a Web Worker (`src/app/camWorker.ts`), debounced 250 ms after each edit. Toolpaths tab = `toolpathPanel.ts`, drawing overlay = `toolpathOverlay.ts`, simulated surface in `view3d.ts`.
+
 ## Testing
 
-* `npm test`: 63 unit tests (units parsing, path parse/serialize, exact shape dimensions/areas, borders incl. true offset of double borders, text height/alignment/kerning/multiline, tracing accuracy, design validation, machine zero, font scanning).
+* `npm test`: 92 unit tests (the 63 from Stage 1 plus CAM, the test-sign example and a V-carve close-up render; see below). Stage 1 covers: (units parsing, path parse/serialize, exact shape dimensions/areas, borders incl. true offset of double borders, text height/alignment/kerning/multiline, tracing accuracy, design validation, machine zero, font scanning).
 * `npm run test:ui`: `scripts/ui-smoke.mjs` starts the app on a temp projects folder and drives headless Chromium. It draws rect / circle / line / bezier / text, types "4 1/2" into width, drags, undo/redo, checks autosave on disk, makes an outside edit to the file (must reload), writes a broken file (must be rejected with a message), pastes an image and traces it (checks shape count and inches), and opens the 3D view. Screenshots go to `test-output/`.
+* Stage 2 tests (`tests/cam.test.ts`, `tests/example.test.ts`): exact profile offsets, tab size/height via simulation, ramp slope, pocket full coverage / no gouge / islands, V-carve vs ideal surface (gouge < grid size), clearance-tool split into a second file, real text V-carve, drill pecks, G-code round trip and tamper detection, zero shifting, every blocking check, run-time maths, and the full test sign (layout, checks, 2 verified files, simulated depths).
+* The UI smoke test also covers Stage 2: creating a cut-out through the UI, opening the test sign, all checks passing, 3D simulation, export (files on disk), and a too-deep cut blocking export.
 * In the cloud sandbox Playwright must use `executablePath: '/opt/pw-browsers/chromium'` (the script does this automatically).
 
 ## Known limits / to do later
 
-* Script fonts (e.g. Lobster) have overlapping letters. **Stage 2 needs a weld/union** (clipper) before pocketing or V-carving text.
+* **Ask the user for the `$30` value** (spindle max) and the real flute length of the 1/4" end mill. The defaults assume 10000 and 1.0".
+* V-carve spine leaves a ridge ≤ 0.017" (60° bit) along stroke centres. Invisible in wood. Could add a true medial-axis pass later.
+* Pocket uses offset loops only (no raster). Open lines can't be ramped (they plunge).
+
 * No node editing of existing paths yet (you can redraw, resize, rotate, or convert to path). Possible add-on later.
 * `.ttc` font collections are skipped.
 * Vite prints a harmless warning about `configLoader: 'native'` at startup.
@@ -47,3 +64,4 @@ Read this first when picking the project up in a new session.
 ## Session log
 
 * **Session 1 (2026-11-27):** Plan agreed. Stage 1 built and tested: 63 unit tests + 20 UI checks pass. Bugs found and fixed by the tests: double-scalloped-border inner line wasn't a true offset; centred text was off by 0.07" (now aligns on the visible letters); trace corners were half a pixel off (added line-fit refinement); the textarea didn't show its text; bundled font weights were mis-grouped; font scan sped up 16× (a big Windows font folder would have taken ~15 s).
+* **Session 1, continued:** Stage 2 built and tested: 92 unit tests + 26 UI checks pass. Found and fixed: the 1/4" bit's default flute length (0.75") was too short to cut through 3/4" stock (now 1.0"; ask the user to measure); the G-code verifier's rounding didn't mirror the writer; V-carve made 3000+ fragments with a lift + plunge each (1 h 32 min). Fixed with a noise margin and safe stay-down linking (about 12 min).

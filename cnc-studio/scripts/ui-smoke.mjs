@@ -14,7 +14,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'test-output');
 fs.mkdirSync(out, { recursive: true });
 const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cnc-ui-'));
+fs.copyFileSync(path.join(root, 'examples/test-sign.cnc.json'), path.join(projDir, 'test-sign.cnc.json'));
 fs.copyFileSync(path.join(root, 'examples/welcome-sign.cnc.json'), path.join(projDir, 'welcome-sign.cnc.json'));
+fs.utimesSync(path.join(projDir, 'test-sign.cnc.json'), new Date(Date.now() - 60000), new Date(Date.now() - 60000));
 const PORT = 5199;
 const server = spawn(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), '--port', String(PORT), '--strictPort'], {
   cwd: root, env: { ...process.env, CNC_PROJECTS_DIR: projDir }, stdio: ['ignore', 'pipe', 'pipe'],
@@ -194,6 +196,53 @@ try {
   await page.getByRole('button', { name: '2D' }).click();
   await page.waitForTimeout(200);
   await page.screenshot({ path: path.join(out, '5-final-2d.png') });
+
+  // ---------------- Stage 2: toolpaths ----------------
+  // make a cut-out toolpath for the rectangle drawn earlier, through the UI
+  await page.evaluate((id) => window.cncStudio.store.select([id]), rect.id);
+  await page.getByRole('button', { name: 'Toolpaths', exact: true }).click();
+  await page.getByRole('button', { name: 'Cut-out / Profile' }).click();
+  st = await S();
+  const newTp = st.design.toolpaths.at(-1);
+  check(newTp?.type === 'profile' && newTp.vectorIds[0] === rect.id && Math.abs(newTp.depth - 0.77) < 1e-9, `cut-out toolpath created for the rectangle, depth ${newTp?.depth}" (stock + 0.02)`);
+  await page.waitForFunction(() => !document.querySelector('.checks')?.textContent?.includes('Calculating'), null, { timeout: 15000 });
+
+  // open the test sign
+  await page.getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('button', { name: /^test-sign/ }).click();
+  await page.waitForFunction(() => window.cncStudio.store.state.fileName === 'test-sign.cnc.json');
+  await page.waitForFunction(() => document.querySelector('.checks .ok')?.textContent?.includes('All safety checks passed'), null, { timeout: 30000 });
+  const est = await page.locator('.big-num').textContent();
+  check(/min/.test(est), `test sign: all safety checks pass, ${est}`);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(out, '6-test-sign-toolpaths.png') });
+
+  // simulate
+  await page.getByRole('button', { name: 'Simulate in 3D' }).click();
+  await page.waitForFunction(() => window.cncStudio.camState?.heightmap, null, { timeout: 120000 }).catch(() => {});
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: path.join(out, '7-test-sign-simulation.png') });
+  check(await page.evaluate(() => !!window.cncStudio.camState?.heightmap), 'material-removal simulation finished and is shown in 3D');
+  await page.getByRole('button', { name: '2D' }).click();
+
+  // export
+  await page.getByRole('button', { name: 'Export G-code' }).click();
+  await page.waitForSelector('.modal .files', { timeout: 30000 });
+  await page.screenshot({ path: path.join(out, '8-export.png') });
+  const gdir = path.join(projDir, 'test-sign-gcode');
+  const ncs = fs.existsSync(gdir) ? fs.readdirSync(gdir).sort() : [];
+  check(ncs.join(',') === 'test-sign_01_60deg-v-bit.nc,test-sign_02_1-4in-flat-end-mill.nc', `G-code files saved next to the project: ${ncs.join(', ')}`);
+  const g1 = ncs.length ? fs.readFileSync(path.join(gdir, ncs[1]), 'utf8') : '';
+  check(g1.includes('G20 G90') && g1.includes('S10000 M3') && g1.trim().endsWith('M30'), 'G-code has G20 G90, spindle on, ends with M30');
+  await page.keyboard.press('Escape');
+
+  // a dangerous change is blocked: make the cut-out deeper than the board
+  await page.evaluate(() => { const s = window.cncStudio.store; s.commit((d) => ({ ...d, toolpaths: d.toolpaths.map((t) => (t.id === 'tp-cutout' ? { ...t, depth: 0.9 } : t)) })); });
+  await page.waitForFunction(() => document.querySelector('.checks .err'), null, { timeout: 30000 });
+  const blocked = await page.getByRole('button', { name: 'Export G-code' }).isDisabled();
+  const errText = await page.locator('.checks .err').first().textContent();
+  check(blocked && /deep/.test(errText), `too-deep cut blocks export: "${errText}"`);
+  await page.keyboard.press('Control+z');
 
   check(errors.length === 0, `no browser errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {

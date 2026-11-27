@@ -11,6 +11,10 @@ import { geom } from './geomCache';
 import { actions, buildRightPanel, buildToolOptions, buildToolbar, toolKeyMap } from './panels';
 import { store } from './store';
 import { View3D } from './view3d';
+import { cam } from './cam';
+import { buildToolpathPanel } from './toolpathPanel';
+import { drawToolpaths } from './toolpathOverlay';
+import { cloneDefaultTools } from '../core/tools';
 
 const $ = (id: string) => document.getElementById(id)!;
 const LAST_KEY = 'cnc-studio:last-project';
@@ -39,7 +43,10 @@ function buildTopBar(): void {
   const autosave = h('input', { type: 'checkbox', checked: store.state.autosave, onchange: (e: Event) => { store.state.autosave = (e.target as HTMLInputElement).checked; if (store.state.autosave) store.markDirty(); } });
   el.append(
     h('span', { class: 'brand' }, 'CNC Studio'),
-    button('New', () => newProjectDialog((d, name) => { store.load(d, name); canvas.fit(); void store.save(name); })),
+    button('New', () => newProjectDialog(async (d, name) => {
+      try { const lib = await api.getToolLibrary(); d.tools = lib?.length ? lib : cloneDefaultTools(); } catch { /* keep defaults */ }
+      store.load(d, name); canvas.fit(); void store.save(name);
+    })),
     button('Open', () => openProjectDialog(openProject)),
     button('Save', () => saveNow(), { title: 'Save (Ctrl+S)' }),
     button('Save as…', () => saveAsDialog((n) => void store.save(n))),
@@ -204,18 +211,47 @@ function bindFileWatch(): void {
   });
 }
 
+async function runSimulation(): Promise<void> {
+  store.setView('3d');
+  try {
+    await cam.simulate(store.state.design);
+    view3d.setHeightmap(cam.state.heightmap);
+    view3d.update(store.state.design);
+    store.toast('Simulation done: this is what the board will look like after all enabled toolpaths.');
+  } catch (e) {
+    store.toast('Simulation failed: ' + (e as Error).message, 'error');
+  }
+}
+
 // ---------- start ----------
 async function start(): Promise<void> {
   buildTopBar();
   buildToolbar($('toolbar'));
   buildToolOptions($('tooloptions'), canvas);
-  buildRightPanel($('panel'), canvas);
+  let tpRender: (() => void) | null = null;
+  buildRightPanel($('panel'), canvas, (into) => {
+    tpRender = buildToolpathPanel(into, () => void runSimulation());
+    tpRender();
+  });
+  canvas.overlay = drawToolpaths;
+  cam.listeners.add(() => {
+    store.emit('cam');
+    canvas.requestRender();
+  });
   buildStatusBar();
   bindKeys();
   bindFileWatch();
 
   store.subscribe((s, k) => {
-    if (k === 'design' || k === 'file') geom.prune(new Set(s.design.vectors.map((v) => v.id)));
+    if (k === 'design' || k === 'file') {
+      geom.prune(new Set(s.design.vectors.map((v) => v.id)));
+      cam.schedule(s.design);
+      // the simulation no longer matches the design
+      if (cam.state.heightmap) {
+        cam.state.heightmap = null;
+        view3d.setHeightmap(null);
+      }
+    }
     if (k === 'view') {
       $('view2d').hidden = s.view !== '2d';
       $('view3d').hidden = s.view !== '3d';
@@ -245,7 +281,7 @@ async function start(): Promise<void> {
     store.load(createDesign('Untitled'), null);
     canvas.fit();
   }
-  (window as any).cncStudio = { store, canvas, fonts }; // handy for debugging & automated UI tests
+  (window as any).cncStudio = { store, canvas, fonts, get camState() { return cam.state; } }; // handy for debugging & automated UI tests
 }
 
 void start();

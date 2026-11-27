@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Design } from '../core/design';
+import type { HeightMap } from '../core/cam/sim';
 import { geom } from './geomCache';
 
 export class View3D {
@@ -16,6 +17,7 @@ export class View3D {
   private content = new THREE.Group();
   private lastKey = '';
   private needsFrame = true;
+  private hm: HeightMap | null = null;
 
   constructor(private container: HTMLElement) {}
 
@@ -61,20 +63,67 @@ export class View3D {
     this.needsFrame = true;
   }
 
+  /** Show (or clear) a simulated, machined surface instead of the plain stock top. */
+  setHeightmap(hm: HeightMap | null): void {
+    this.hm = hm;
+    this.lastKey = this.lastKey + '#'; // force rebuild on next update
+  }
+
+  private buildHeightmapMesh(hm: HeightMap): THREE.Object3D {
+    // downsample for display (keep the deepest value in each block so fine cuts stay visible)
+    const step = Math.max(1, Math.ceil(Math.sqrt((hm.nx * hm.ny) / 350_000)));
+    const nx = Math.ceil(hm.nx / step), ny = Math.ceil(hm.ny / step);
+    const pos = new Float32Array(nx * ny * 3);
+    const col = new Float32Array(nx * ny * 3);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      let z = 0;
+      for (let b = 0; b < step; b++) for (let a = 0; a < step; a++) {
+        const ii = Math.min(hm.nx - 1, i * step + a), jj = Math.min(hm.ny - 1, j * step + b);
+        z = Math.min(z, hm.z[jj * hm.nx + ii]);
+      }
+      const k = (j * nx + i) * 3;
+      pos[k] = hm.x0 + i * step * hm.cell;
+      pos[k + 1] = hm.y0 + j * step * hm.cell;
+      pos[k + 2] = z;
+      const t = Math.min(1, -z / Math.max(0.01, hm.thickness));
+      col[k] = 0.85 - 0.35 * t; col[k + 1] = 0.7 - 0.35 * t; col[k + 2] = 0.51 - 0.3 * t;
+    }
+    const idx = new Uint32Array((nx - 1) * (ny - 1) * 6);
+    let n = 0;
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx, e = c + 1;
+      idx[n++] = a; idx[n++] = b; idx[n++] = e; idx[n++] = a; idx[n++] = e; idx[n++] = c;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.computeVertexNormals();
+    return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }));
+  }
+
   update(d: Design): void {
     if (!this.init()) return;
-    const key = JSON.stringify(d.stock) + JSON.stringify(d.vectors);
+    const key = JSON.stringify(d.stock) + JSON.stringify(d.vectors) + (this.hm ? `hm${this.hm.nx}x${this.hm.ny}:${this.hm.z.length}` : '');
     if (key === this.lastKey) return;
     const firstTime = this.lastKey === '';
     const stockChanged = !this.lastKey.startsWith(JSON.stringify(d.stock));
     this.lastKey = key;
     this.content.clear();
     const s = d.stock;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(s.width, s.height, s.thickness), new THREE.MeshStandardMaterial({ color: 0xd9b382, roughness: 0.8 }));
-    box.position.set(s.width / 2, s.height / 2, -s.thickness / 2);
-    this.content.add(box);
+    if (this.hm) {
+      // simulated surface + a thin base so through-cuts read as holes
+      this.content.add(this.buildHeightmapMesh(this.hm));
+      const base = new THREE.Mesh(new THREE.BoxGeometry(s.width, s.height, 0.002), new THREE.MeshStandardMaterial({ color: 0x555555 }));
+      base.position.set(s.width / 2, s.height / 2, -s.thickness - 0.002);
+      this.content.add(base);
+    } else {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(s.width, s.height, s.thickness), new THREE.MeshStandardMaterial({ color: 0xd9b382, roughness: 0.8 }));
+      box.position.set(s.width / 2, s.height / 2, -s.thickness / 2);
+      this.content.add(box);
+    }
     const mat = new THREE.LineBasicMaterial({ color: 0x1565c0 });
-    for (const v of d.vectors) {
+    for (const v of this.hm ? [] : d.vectors) {
       if (v.hidden) continue;
       for (const c of geom.contours(v) ?? []) {
         const pts = c.points.map(([x, y]) => new THREE.Vector3(x, y, 0.002));

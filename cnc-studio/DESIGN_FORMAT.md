@@ -47,8 +47,9 @@ Files live in the projects folder (default `cnc-studio/projects/`; set the
 | `vectors` | 2D shapes and text, drawn in list order (last = on top) |
 | `images` | reference pictures (guides only, never cut) |
 | `components` | 3D relief components (Stage 3) |
-| `tools` | tools used by this design (Stage 2) |
-| `toolpaths` | machining operations (Stage 2) |
+| `tools` | cutting tools available to this design |
+| `toolpaths` | machining operations, cut in list order |
+| `cam` | machining settings (safe height etc.) |
 
 A hand-written file only needs `stock`. Every other field gets a default when
 the file is loaded.
@@ -160,6 +161,90 @@ text into outlines.
 ```
 A picture shown under the drawing as a guide. It is never machined. The image
 data is stored inside the file so the project stays a single file.
+
+## `tools`
+
+```json
+{ "id": "em-250", "name": "1/4\" flat end mill", "type": "flat", "diameter": 0.25, "fluteLength": 1,
+  "flutes": 2, "rpm": 10000, "feed": 50, "plunge": 15, "stepdown": 0.0625, "stepover": 0.4 }
+{ "id": "v-60", "name": "60° V-bit", "type": "vbit", "diameter": 0.5, "angle": 60, "tipDiameter": 0,
+  "fluteLength": 0.433, "flutes": 2, "rpm": 10000, "feed": 30, "plunge": 10, "stepdown": 0.1, "stepover": 0.1 }
+```
+| field | meaning |
+|---|---|
+| `type` | `flat` (end mill), `ball` (ball nose), `vbit` |
+| `diameter` | cutting diameter (for a V-bit, its widest diameter) |
+| `angle`, `tipDiameter` | V-bit included angle (degrees) and flat tip (0 = sharp) |
+| `fluteLength` | length of the cutting part = the deepest it may cut. **The tool-too-short check uses this, so measure your bits.** For V-bits the cone depth is also a limit |
+| `rpm` | spindle speed (S word) |
+| `feed`, `plunge` | cutting and plunging speed, in/min |
+| `stepdown` | depth per pass |
+| `stepover` | pocket stepover as a fraction of the diameter (0.4 = 40%) |
+
+The defaults are conservative for a 300 W spindle in wood. A new design copies
+the tool list from `projects/tool-library.json` (the app's "Save as my default
+tools" button writes it), or from the built-in list if that file doesn't exist.
+
+## `toolpaths`
+
+All depths are **positive inches below the stock top**. Every toolpath has
+`id`, `name`, `type`, `toolId` (a tool in `tools`), and `vectorIds` (the shapes it
+cuts). Optional on all types: `enabled` (false = left out of the G-code), and
+`feed`, `plunge`, `rpm` to override the tool's values.
+
+### `profile`: cut along the outline
+```json
+{ "id": "tp-cutout", "name": "Cut out", "type": "profile", "toolId": "em-250", "vectorIds": ["outline"],
+  "side": "outside", "depth": 0.77, "stepdown": 0.0625, "direction": "conventional",
+  "tabs": { "enabled": true, "count": 4, "width": 0.3, "height": 0.125 },
+  "ramp": { "enabled": true, "angle": 10 } }
+```
+* `side`: `outside` (cut-out: the part keeps its exact size), `inside` (hole), `on` (engrave right on the line; open lines are allowed)
+* `tabs`: little bridges left on the last passes so the part doesn't come loose. `count` per shape, `width` = length of material left, `height` = its thickness
+* `ramp`: slope into the cut at `angle` degrees instead of plunging straight down
+* `direction`: `conventional` (default, kinder to hobby machines) or `climb`
+* `allowance`: leave this much extra material on the wall
+
+### `pocket`: clear the inside of shapes
+```json
+{ "id": "tp-p", "name": "Pocket", "type": "pocket", "toolId": "em-250", "vectorIds": ["a"],
+  "depth": 0.125, "stepover": 0.4, "stepdown": 0.0625 }
+```
+Offset loops from the centre outwards. Islands (holes in the shape) are left
+standing. `stepover` overrides the tool's stepover; `ramp` and `direction` work as for profiles.
+
+### `vcarve`
+```json
+{ "id": "tp-v", "name": "V-carve title", "type": "vcarve", "toolId": "v-60", "vectorIds": ["title"],
+  "maxDepth": 0.2, "passDepth": 0.1, "clearToolId": "em-125" }
+```
+Carves each shape so its depth at every point = distance to the outline ÷ tan(half the bit angle).
+* `maxDepth` (optional): flat bottom at this depth. Default = as deep as the bit's cone allows
+* `passDepth`: deepest cut per pass
+* `clearToolId` (optional): a flat end mill that clears the flat bottoms. It goes into its own G-code file
+
+### `drill`
+```json
+{ "id": "tp-d", "name": "Holes", "type": "drill", "toolId": "em-250", "vectorIds": ["c1", "c2"], "depth": 0.5, "peck": 0.125 }
+```
+Drills straight down at the centre of each selected shape, pulling out every `peck`
+inches to clear chips (0 = one go). The hole comes out the size of the bit.
+
+## `cam`
+```json
+"cam": { "safeZ": 0.2, "rapidXY": 150, "rapidZ": 60, "spindleDelay": 3 }
+```
+`safeZ` = travel height above the stock top (keep clamps lower than this).
+`rapidXY` / `rapidZ` are only used for the run-time estimate. `spindleDelay` =
+seconds to let the spindle spin up (G4 P).
+
+## G-code output
+
+GRBL dialect: `G20 G90 G17 G94`, `S… M3`, `G0`/`G1` only (curves become short
+lines), `M5`, `M30`. GRBL can't change tools, so **each tool gets its own file**,
+numbered in cutting order and saved to `projects/<project>-gcode/`. Coordinates
+are relative to the zero you chose in `stock`. Every file is read back and
+checked move by move against the toolpaths before it is saved.
 
 ## Checking a file
 

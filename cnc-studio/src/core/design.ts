@@ -8,6 +8,7 @@
  * G-code offsets at export time; the design itself never moves.)
  */
 import { PROVERXL_6050_PLUS } from './machine';
+import { Tool, cloneDefaultTools, validateTool } from './tools';
 
 export const FORMAT_ID = 'cnc-studio-design';
 export const FORMAT_VERSION = 1;
@@ -130,6 +131,99 @@ export interface ImageRef {
   hidden?: boolean;
 }
 
+// ---------------- toolpaths ----------------
+
+export type CutDirection = 'conventional' | 'climb';
+
+interface ToolpathBase {
+  id: string;
+  name: string;
+  /** id of a tool in design.tools */
+  toolId: string;
+  /** vectors this toolpath machines */
+  vectorIds: string[];
+  enabled?: boolean;
+  /** override the tool's feed / plunge / rpm for this toolpath */
+  feed?: number;
+  plunge?: number;
+  rpm?: number;
+}
+
+export interface Tabs {
+  enabled: boolean;
+  /** tabs per closed shape */
+  count: number;
+  /** length of material left, inches */
+  width: number;
+  /** height of material left above the cut bottom, inches */
+  height: number;
+}
+
+export interface Ramp {
+  enabled: boolean;
+  /** ramp angle in degrees from horizontal */
+  angle: number;
+}
+
+export interface ProfileToolpath extends ToolpathBase {
+  type: 'profile';
+  side: 'outside' | 'inside' | 'on';
+  /** final depth below the stock top, inches (positive number) */
+  depth: number;
+  /** depth per pass (default: the tool's stepdown) */
+  stepdown?: number;
+  direction?: CutDirection;
+  /** leave this much material on the wall (finish later), inches */
+  allowance?: number;
+  tabs?: Tabs;
+  ramp?: Ramp;
+}
+
+export interface PocketToolpath extends ToolpathBase {
+  type: 'pocket';
+  depth: number;
+  stepdown?: number;
+  /** fraction of tool diameter (default: the tool's stepover) */
+  stepover?: number;
+  direction?: CutDirection;
+  allowance?: number;
+  ramp?: Ramp;
+}
+
+export interface VCarveToolpath extends ToolpathBase {
+  type: 'vcarve';
+  /** stop going deeper than this (flat bottom); default = as deep as the bit allows */
+  maxDepth?: number;
+  /** deepest cut per pass (default: the tool's stepdown) */
+  passDepth?: number;
+  /** flat end mill used to clear flat bottoms (when maxDepth limits the carve) */
+  clearToolId?: string;
+}
+
+export interface DrillToolpath extends ToolpathBase {
+  type: 'drill';
+  depth: number;
+  /** peck depth (0 = no pecking) */
+  peck?: number;
+}
+
+export type Toolpath = ProfileToolpath | PocketToolpath | VCarveToolpath | DrillToolpath;
+export type ToolpathType = Toolpath['type'];
+
+export interface CamSettings {
+  /** travel height above the stock top, inches */
+  safeZ: number;
+  /** rapid speeds used for the run-time estimate, in/min */
+  rapidXY: number;
+  rapidZ: number;
+  /** seconds to wait after starting the spindle */
+  spindleDelay: number;
+}
+
+export function defaultCam(): CamSettings {
+  return { safeZ: 0.2, rapidXY: 150, rapidZ: 60, spindleDelay: 3 };
+}
+
 export interface Design {
   format: typeof FORMAT_ID;
   version: number;
@@ -140,10 +234,12 @@ export interface Design {
   images: ImageRef[];
   /** Stage 3: 3D relief components (kept as-is until then) */
   components: Record<string, unknown>[];
-  /** Stage 2: tools used by this design */
-  tools: Record<string, unknown>[];
-  /** Stage 2: toolpaths */
-  toolpaths: Record<string, unknown>[];
+  /** cutting tools available to this design */
+  tools: Tool[];
+  /** machining operations, in cutting order */
+  toolpaths: Toolpath[];
+  /** machining settings (safe height etc.) */
+  cam?: CamSettings;
   /** free-form notes */
   notes?: string;
 }
@@ -162,8 +258,9 @@ export function createDesign(name = 'Untitled'): Design {
     vectors: [],
     images: [],
     components: [],
-    tools: [],
+    tools: cloneDefaultTools(),
     toolpaths: [],
+    cam: defaultCam(),
   };
 }
 
@@ -284,6 +381,39 @@ export function validateDesign(obj: unknown): ValidationIssue[] {
       for (const k of ['x', 'y', 'width', 'height']) if (!isNum(im?.[k])) err(`${p}.${k}`, `${k} must be a number`);
     });
   }
+  const toolIds = new Set<string>();
+  if (Array.isArray(d.tools)) {
+    d.tools.forEach((t: any, i: number) => {
+      for (const m of validateTool(t)) err(`tools[${i}]`, m);
+      if (typeof t?.id === 'string') {
+        if (toolIds.has(t.id)) err(`tools[${i}].id`, `duplicate tool id "${t.id}"`);
+        toolIds.add(t.id);
+      }
+    });
+  }
+  if (Array.isArray(d.toolpaths)) {
+    const tpIds = new Set<string>();
+    d.toolpaths.forEach((tp: any, i: number) => {
+      const p = `toolpaths[${i}]`;
+      if (!tp || typeof tp !== 'object') {
+        err(p, 'must be an object');
+        return;
+      }
+      if (typeof tp.id !== 'string' || !tp.id) err(`${p}.id`, 'id is required');
+      else if (tpIds.has(tp.id)) err(`${p}.id`, `duplicate toolpath id "${tp.id}"`);
+      else tpIds.add(tp.id);
+      if (!['profile', 'pocket', 'vcarve', 'drill'].includes(tp.type)) err(`${p}.type`, 'type must be profile, pocket, vcarve or drill');
+      if (!toolIds.has(tp.toolId)) err(`${p}.toolId`, `tool "${tp.toolId}" is not in this design's tool list`);
+      if (tp.clearToolId !== undefined && !toolIds.has(tp.clearToolId)) err(`${p}.clearToolId`, `tool "${tp.clearToolId}" is not in the tool list`);
+      if (!Array.isArray(tp.vectorIds)) err(`${p}.vectorIds`, 'vectorIds must be a list');
+      else for (const vid of tp.vectorIds) if (!ids.has(vid)) warn(`${p}.vectorIds`, `vector "${vid}" no longer exists`);
+      if (tp.type !== 'vcarve' && !(isNum(tp.depth) && tp.depth > 0)) err(`${p}.depth`, 'depth must be a positive number (inches below the stock top)');
+      if (tp.type === 'profile' && !['outside', 'inside', 'on'].includes(tp.side)) err(`${p}.side`, 'side must be outside, inside or on');
+      for (const k of ['stepdown', 'stepover', 'maxDepth', 'passDepth', 'peck', 'feed', 'plunge', 'rpm']) {
+        if (tp[k] !== undefined && !(isNum(tp[k]) && tp[k] >= 0)) err(`${p}.${k}`, `${k} must be a number >= 0`);
+      }
+    });
+  }
   return issues;
 }
 
@@ -306,8 +436,9 @@ export function parseDesign(text: string): Design {
     obj.vectors ??= [];
     obj.images ??= [];
     obj.components ??= [];
-    obj.tools ??= [];
+    if (!Array.isArray(obj.tools) || obj.tools.length === 0) obj.tools = cloneDefaultTools();
     obj.toolpaths ??= [];
+    obj.cam = { ...defaultCam(), ...(obj.cam ?? {}) };
     if (obj.stock && typeof obj.stock === 'object') {
       obj.stock.zeroXY ??= 'lower-left';
       obj.stock.zeroZ ??= 'top';
