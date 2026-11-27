@@ -66,3 +66,11 @@ export class ProjectStore {
     this.lastWritten.set(path.basename(this.resolve(name)), hashText(text));
   }
 }
+
+/** Projects folder: $CNC_PROJECTS_DIR, else <app>/projects. */
+export function projectsDirFromEnv(appRoot: string): string {
+  return path.resolve(process.env.CNC_PROJECTS_DIR || path.join(appRoot, 'projects'));
+}
+
+/** File the MCP server writes to ask the open app to switch projects. */
+export const CONTROL_FILE = '.studio-control.json';

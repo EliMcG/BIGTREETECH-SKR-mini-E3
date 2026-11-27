@@ -331,6 +331,13 @@ numbered in cutting order and saved to `projects/<project>-gcode/`. Coordinates
 are relative to the zero you chose in `stock`. Every file is read back and
 checked move by move against the toolpaths before it is saved.
 
+## Files next to your projects
+
+* `projects/tool-library.json`: your tool library
+* `projects/machines.json`: your machine profiles
+* `projects/<name>-gcode/*.nc`: exported G-code
+* `projects/.studio-control.json`: written by the Claude (MCP) helper to make the open app switch projects. Safe to delete.
+
 ## Checking a file
 
 `validateDesign()` in `src/core/design.ts` is the exact rule set. The app runs

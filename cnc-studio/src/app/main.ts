@@ -199,6 +199,12 @@ function bindKeys(): void {
 // ---------- live reload when the file changes on disk ----------
 function bindFileWatch(): void {
   if (!import.meta.hot) return;
+  // Claude (MCP server) asked the app to show a project
+  import.meta.hot.on('studio:open', async ({ name }: { name: string }) => {
+    if (name === store.state.fileName) return;
+    await openProject(name);
+    store.toast(`Opened ${name.replace(/\.cnc\.json$/, '')} (from Claude).`);
+  });
   import.meta.hot.on('studio:file-changed', async ({ name, text }: { name: string; text: string }) => {
     if (name !== store.state.fileName) return;
     try {

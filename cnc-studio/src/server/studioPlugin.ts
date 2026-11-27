@@ -16,14 +16,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin, ViteDevServer } from 'vite';
 import chokidar from 'chokidar';
 import { FontRegistry } from './fontScan';
-import { PROJECT_EXT, ProjectStore } from './projectStore';
+import { CONTROL_FILE, PROJECT_EXT, ProjectStore, projectsDirFromEnv } from './projectStore';
 import { parseDesign } from '../core/design';
 import { validateTool } from '../core/tools';
 import { defaultMachines, validateMachine } from '../core/machine';
 
-export function projectsDirFromEnv(appRoot: string): string {
-  return path.resolve(process.env.CNC_PROJECTS_DIR || path.join(appRoot, 'projects'));
-}
 
 function readBody(req: IncomingMessage, limit = 200 * 1024 * 1024): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -68,6 +65,16 @@ export function studioPlugin(): Plugin {
       const watcher = chokidar.watch(store.dir, { depth: 0, ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 120, pollInterval: 40 } });
       const onChange = (file: string) => {
         const name = path.basename(file);
+        if (name === CONTROL_FILE) {
+          // the MCP server (Claude) asks the app to open a project
+          try {
+            const msg = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (msg?.action === 'open' && typeof msg.name === 'string') server.ws.send({ type: 'custom', event: 'studio:open', data: { name: msg.name } });
+          } catch {
+            /* half-written; the next change event will have it */
+          }
+          return;
+        }
         if (!name.endsWith(PROJECT_EXT)) return;
         let text: string;
         try {

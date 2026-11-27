@@ -4,10 +4,11 @@ A personal CNC design + CAM app for signs and 3D reliefs, made for a
 **Genmitsu PROVerXL 6050 Plus (GRBL)**. It runs in Chrome on your own computer
 and works in **inches**.
 
-> Status: **Stages 1–4 are done**: drawing, text, picture tracing, save/load, live reload,
+> Status: **all 5 stages are done**: drawing, text, picture tracing, save/load, live reload,
 > sign toolpaths (profile / pocket / V-carve / drill), 3D relief modelling, 3D roughing and
 > finishing, safety checks, material-removal simulation, verified GRBL G-code, machine
-> profiles and a shared tool library. Next: Claude desktop (MCP) control.
+> profiles, a shared tool library, and **control from the Claude desktop app**
+> ([CLAUDE_SETUP.md](CLAUDE_SETUP.md)).
 > See [PROGRESS.md](PROGRESS.md). First cuts: [TEST-SIGN.md](examples/TEST-SIGN.md) (wood) and
 > [TEST-RELIEF.md](examples/TEST-RELIEF.md) (foam).
 
@@ -39,6 +40,11 @@ You only need to do steps 1–3 once.
    Leave the terminal window open while you work. Close it (or press Ctrl+C) to stop the app.
 
 **To get updates later:** in the `cnc-studio` folder run `git pull` and then `npm install`.
+
+## Use it from the Claude desktop app
+
+Run `npm run setup-claude` once, restart Claude, and then just describe what you want.
+Step-by-step: [CLAUDE_SETUP.md](CLAUDE_SETUP.md).
 
 ## Where your projects are saved
 

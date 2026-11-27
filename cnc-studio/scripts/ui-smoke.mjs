@@ -322,6 +322,28 @@ try {
   const fitOk = await page.evaluate(() => { const c = window.cncStudio.canvas; const [x0, y0] = c.toScreen([0, 0]); const [x1, y1] = c.toScreen([6, 4]); return x0 > 0 && y1 > 0 && x1 < c.el.clientWidth && y0 < c.el.clientHeight && x1 - x0 > 300; });
   check(fitOk, 'after opening a project in the 3D view, the 2D view is zoomed to the stock');
 
+  // ---------------- Stage 5: Claude (MCP) drives the open app live ----------------
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const mcp = new Client({ name: 'ui-test', version: '1' });
+  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'mcp.mjs')], env: { ...process.env, CNC_PROJECTS_DIR: projDir }, stderr: 'ignore' }));
+  const call = async (name, args = {}) => { const r = await mcp.callTool({ name, arguments: args }); if (r.isError) throw new Error(r.content[0].text); return JSON.parse(r.content[0].text); };
+  await call('create_project', { name: 'claude-sign', width: 14, height: 7, thickness: 0.75 });
+  await page.waitForFunction(() => window.cncStudio.store.state.fileName === 'claude-sign.cnc.json', null, { timeout: 15000 });
+  check(true, 'create_project from Claude: the open app switched to the new project');
+  const ttl = await call('add_text', { text: 'Welcome', font: 'Lobster', size: 2 });
+  await call('add_border', { style: 'scalloped', corner: 0.6 });
+  await page.waitForFunction((id) => window.cncStudio.store.state.design.vectors.some((v) => v.id === id), ttl.id, { timeout: 15000 });
+  check(true, 'text and border added by Claude appear live in the app');
+  await call('add_toolpath', { type: 'vcarve', vector_ids: [ttl.id], tool: '60 v-bit' });
+  await page.getByRole('button', { name: 'Toolpaths', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.checks .ok')?.textContent?.includes('All safety checks passed'), null, { timeout: 60000 });
+  await page.getByRole('button', { name: '2D', exact: true }).click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(out, '13-claude-made-this.png') });
+  check(true, 'toolpath added by Claude shows in the app with checks passing');
+  await mcp.close();
+
   check(errors.length === 0, `no browser errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
   failures++;

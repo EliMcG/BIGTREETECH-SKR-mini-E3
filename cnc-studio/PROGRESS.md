@@ -10,20 +10,21 @@ Read this first when picking the project up in a new session.
 | 2 | Sign toolpaths: profile (in/out/on, tabs, ramps), pocket, V-carve, drill; tool library with feeds/speeds; GRBL G-code (G20 G90); 2D/3D preview with material removal; safety checks that block export; run-time estimate; G-code parse-back verification; test sign for scrap | ✅ done (waiting for the user's scrap test) |
 | 3 | 3D relief modelling: closed vector → component (Round / Angled / Flat, start angle, height limit / scale-to-height), Add / Subtract / Merge-highest, smoothing, grayscale height-map import, shaded 3D preview | ✅ done |
 | 4 | 3D roughing (flat end mill, stock allowance) + finishing (ball nose, raster 0/90°, stepover) + simulation; test relief for foam | ✅ done (+ machine profiles, tool library) |
-| 5 | MCP server for the Claude desktop app (create/open project, stock, text, shapes/borders, trace, relief components, toolpaths, safety checks, preview, export G-code), live in the app; connection instructions; end-to-end test | ⏭ next |
+| 5 | MCP server for the Claude desktop app (create/open project, stock, text, shapes/borders, trace, relief components, toolpaths, safety checks, preview, export G-code), live in the app; connection instructions; end-to-end test | ✅ done (waiting for the user's real test in Claude Desktop on Windows) |
 
 ## Machine facts (from the user)
 
 * Genmitsu PROVerXL 6050 Plus, GRBL, 300 W spindle. **No spindle speed control** (user, session 1): the machine profile uses `spindle: 'manual'`, so the G-code pauses with M0 and an instruction to set ~RPM by hand.
 * The user has **many bits of various sizes** (tool library + New tool + Suggest feeds) and will use **1–2 more CNC machines** (machine profiles in projects/machines.json, chosen per design).
-* The shop PC runs **Linux**.
+* Shop PC operating system: **Windows** (confirmed; an earlier "Linux" was background noise from voice input). Windows comes first in the instructions. The user dictates by voice, so read odd fragments with care.
+* 1/4" end mill flute length confirmed by the user: **1"**.
 * Work area 23.62 × 19.69 × 4.53 in. Everything in inches.
 * Bits: 1/4" flat end mill, 1/8" flat end mill, 1/8" ball nose, 60° and 90° V-bits.
 * Zero: X0Y0 lower-left of stock, Z0 top of stock by default. Selectable in the app (`stock.zeroXY` / `zeroZ`), applied only at G-code export (`src/core/zero.ts`).
 
 ## Architecture decisions
 
-* `cnc-studio/` subfolder of this repo (the repo also holds old printer firmware, which we leave alone). Branch: `claude/cnc-design-cam-app-cyv7jh`.
+* `cnc-studio/` subfolder of this repo. **The rest of the repo (BIGTREETECH SKR firmware/hardware) is an old 3D-printer project: ignore it and never modify it** (user, session 1). Branch: `claude/cnc-design-cam-app-cyv7jh`.
 * TypeScript + Vite 8, Three.js. One command: `npm start`. Node ≥ 20.
 * **The design file is the single source of truth.** The app autosaves (600 ms debounce) to `projects/<name>.cnc.json`. The Vite plugin `src/server/studioPlugin.ts` watches the folder with chokidar and pushes `studio:file-changed` to the browser when a change didn't come from the app (content hash compare in `ProjectStore`). The browser reloads it, keeping undo history. **Stage 5's MCP server should just edit the file through `src/core` + `ProjectStore`, and the app picks the change up automatically.**
 * `src/core/` = pure TS (no DOM, no fs): units, geometry, path data, shapes, text layout, tracing, design model/validation, machine zero. It runs in the browser and in Node (tests, future MCP server).
@@ -64,6 +65,15 @@ Read this first when picking the project up in a new session.
 * Tools: `suggestFeeds()` (chip-load table by diameter × material factor, feed clamped 10–120 in/min, stepdown = diameter × material depth factor), `makeTool()`. UI: + New tool, Add from library, Save to library, Suggest feeds.
 * Examples: `examples/foam-relief.cnc.json` + `TEST-RELIEF.md` (6×4×1 XPS, 0.45" model, 8 + 24 min).
 
+## Stage 5 design (src/mcp/)
+
+* `mcp.mjs` (launcher: tsx register → `src/mcp/server.ts`) is started by Claude Desktop over stdio. Never write to stdout in the server (stdout is the MCP channel).
+* `studio.ts` `StudioSession`: load → modify → `parseDesign(serializeDesign())` validate → atomic save via `ProjectStore`, with a per-project undo stack. The running app reloads through its existing file watcher. `create_project` / `open_project` write `projects/.studio-control.json`; the Vite plugin turns that into a `studio:open` event and the app opens the project.
+* Placement API for Claude: `center_x/center_y` (default = stock centre), every add returns the id + bbox. Tools are resolved by id or by a description ("60 v-bit", "1/4 flat", "ball").
+* `render.ts`: PNG previews without a browser. "design" = stock + filled shapes + toolpaths; "result" = shaded simulated stock; "model" = shaded relief. Images go back to Claude as MCP image content.
+* `src/server/images.ts`: pngjs / jpeg-js decode, own PNG encoder, picture sources = file path / http(s) / data URL (downscaled to ≤ 1000 px). Heightmap components now decode in Node.
+* `scripts/setup-claude.mjs` (`npm run setup-claude`): merges `mcpServers["cnc-studio"] = { command: <node.exe full path>, args: [<abs mcp.mjs>] }` into claude_desktop_config.json (Windows %APPDATA%\Claude, plus a Microsoft Store package folder if present; Mac; Linux), with a .backup. Docs: `CLAUDE_SETUP.md`.
+
 ## Testing
 
 * `npm test`: 92 unit tests (the 63 from Stage 1 plus CAM, the test-sign example and a V-carve close-up render; see below). Stage 1 covers: (units parsing, path parse/serialize, exact shape dimensions/areas, borders incl. true offset of double borders, text height/alignment/kerning/multiline, tracing accuracy, design validation, machine zero, font scanning).
@@ -71,12 +81,12 @@ Read this first when picking the project up in a new session.
 * Stage 2 tests (`tests/cam.test.ts`, `tests/example.test.ts`): exact profile offsets, tab size/height via simulation, ramp slope, pocket full coverage / no gouge / islands, V-carve vs ideal surface (gouge < grid size), clearance-tool split into a second file, real text V-carve, drill pecks, G-code round trip and tamper detection, zero shifting, every blocking check, run-time maths, and the full test sign (layout, checks, 2 verified files, simulated depths).
 * Stage 3 tests (`tests/relief.test.ts`): distance transform exactness, hemisphere/cone/plateau profiles against exact formulas, 30° start angle top height and edge slope, limit/scale/base, wide-vs-thin heights, add/subtract/merge semantics, smoothing (blends the step, leaves far areas alone), heightmap linearity + invert, file round trip/validation, too-tall warning, relief demo features, exact outline distance vs pixel EDT.
 * Stage 4 tests (`tests/relief3d.test.ts` + spindle/feeds tests in `cam.test.ts`): disc max filter vs brute force; finishing on a dome never gouges (< 0.0015") and is within 0.012" wherever the ball can reach; both directions ≤ one direction; roughing never cuts into the allowance and lands exactly on target + allowance on flat background; rough + finish verifies; boundary limits; no-model error; foam example (checks, 2 verified files with the manual-spindle pause, < 1 h, gouge < 0.0015"); spindle modes; feeds suggestion.
-* The UI smoke test also covers Stage 4 (foam relief checks / simulation / export with the M0 pause, + New tool → library, second machine profile, 2D refit after a 3D open) and Stage 3 (open relief demo, model height, 3D screenshot, Make 3D shape) and Stage 2: creating a cut-out through the UI, opening the test sign, all checks passing, 3D simulation, export (files on disk), and a too-deep cut blocking export.
+* Stage 5 tests (`tests/mcp.test.ts`): spawns `mcp.mjs` exactly as Claude Desktop does and drives it with the MCP client: tool list; the full "Smith Family" sign from a description (centring, sizes, tool lookup, tabs, checks, design / result previews, 2 exported files parsed); refusals (missing font, unknown ids, too-deep cut blocks export, invalid edits rejected, undo); a 3D relief with rough + finish; tracing a PNG file to the right size; add_tool → library; the setup-claude script on a fake home (keeps other servers, makes a backup).
+* The UI smoke test also covers Stage 5 (the MCP server creates a project → the open app switches to it; text, border and toolpath added by Claude appear live, checks pass) and Stage 4 (foam relief checks / simulation / export with the M0 pause, + New tool → library, second machine profile, 2D refit after a 3D open) and Stage 3 (open relief demo, model height, 3D screenshot, Make 3D shape) and Stage 2: creating a cut-out through the UI, opening the test sign, all checks passing, 3D simulation, export (files on disk), and a too-deep cut blocking export.
 * In the cloud sandbox Playwright must use `executablePath: '/opt/pw-browsers/chromium'` (the script does this automatically).
 
 ## Known limits / to do later
 
-* Still to confirm with the user: the real flute length of the 1/4" end mill (default 1.0").
 * V-carve spine leaves a ridge ≤ 0.017" (60° bit) along stroke centres. Invisible in wood. Could add a true medial-axis pass later.
 * Pocket uses offset loops only (no raster). Open lines can't be ramped (they plunge).
 
@@ -90,3 +100,4 @@ Read this first when picking the project up in a new session.
 * **Session 1, continued:** Stage 2 built and tested: 92 unit tests + 26 UI checks pass. Found and fixed: the 1/4" bit's default flute length (0.75") was too short to cut through 3/4" stock (now 1.0"; ask the user to measure); the G-code verifier's rounding didn't mirror the writer; V-carve made 3000+ fragments with a lift + plunge each (1 h 32 min). Fixed with a noise margin and safe stay-down linking (about 12 min).
 * **Session 1, continued:** Stage 3 built and tested: 111 unit tests + 28 UI checks. Found and fixed: Escape didn't close dialogs unless they had focus; thin relief shapes had pixel-step jaggies (now exact outline distance + averaged display mesh); stale "Writing G-code…" status.
 * **Session 1, continued:** Stage 4 + machines + tool library built and tested: 127 unit tests + 35 UI checks. Found and fixed: the foam relief was too tall for the 1/8" ball nose's flutes (the check caught it); the simulator's cell snapping gave false gouges on steep slopes; the 2D view lost its zoom when a project was opened in the 3D view.
+* **Session 1, continued:** Stage 5 built and tested: 133 unit tests + 38 UI checks. The user confirmed the shop PC runs Windows and the SKR printer files are to be ignored. Waiting on the user to run `npm run setup-claude` and try it in Claude Desktop.
