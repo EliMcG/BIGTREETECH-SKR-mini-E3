@@ -56,5 +56,5 @@ CNC Studio is set up for the Claude desktop app:
 Next:
   1. Quit Claude completely (on Windows: right-click the Claude icon by the clock -> Quit) and open it again.
   2. In a new chat, click the tools / "+" menu and check that "cnc-studio" is listed.
-  3. Start CNC Studio (npm start) so you can watch the changes live, then ask Claude to make a sign.
+  3. Start CNC Studio (the CNC Studio icon) so you can watch the changes live, then ask Claude to make a sign.
 `);

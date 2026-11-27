@@ -60,7 +60,7 @@ console.log(`    Your projects will be in: ${cfg.projectsDir}`);
 step(2, 'Installing the parts CNC Studio needs (this can take a few minutes)...');
 if (!args['skip-npm']) {
   const npm = win ? 'npm.cmd' : 'npm';
-  const r = spawnSync(npm, ['install', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: app, stdio: 'inherit', shell: win });
+  const r = spawnSync(npm, ['install', '--no-audit', '--no-fund', '--no-update-notifier', '--loglevel=error'], { cwd: app, stdio: 'inherit', shell: win });
   if (r.status !== 0) {
     console.error('\n    npm install failed. Check the internet connection and run the installer again.');
     process.exit(1);

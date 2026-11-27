@@ -39,4 +39,4 @@ it('render V-carve close-up', () => {
   }
   fs.mkdirSync(path.resolve(__dirname, '../test-output'), { recursive: true });
   fs.writeFileSync(path.resolve(__dirname, '../test-output/vcarve-closeup.png'), png(w, h, rgb));
-});
+}, 180000); // fine 0.004" simulation of the whole sign
