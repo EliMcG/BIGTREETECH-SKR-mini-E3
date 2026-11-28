@@ -24,7 +24,7 @@ import { writeGcode, verifyGcode } from '../core/cam/gcode';
 import { camFor, estimateSeconds, formatDuration } from '../core/cam/estimate';
 import { FontRegistry } from '../server/fontScan';
 import { NodeFontProvider } from '../server/nodeFonts';
-import { CONTROL_FILE, ProjectStore, projectsDirFromEnv } from '../server/projectStore';
+import { CONTROL_FILE, ProjectStore, gcodeOutputDir, projectsDirFromEnv } from '../server/projectStore';
 import { decodeImage, loadImageSource } from '../server/images';
 import type { RGBAImage } from '../core/trace';
 
@@ -44,6 +44,7 @@ export class StudioSession {
   constructor(projectsDir = projectsDirFromEnv(APP_ROOT)) {
     this.store = new ProjectStore(projectsDir);
     this.fontRegistry = new FontRegistry(APP_ROOT);
+    this.fontRegistry.extraDirs = [path.join(this.store.dir, 'fonts')];
     this.fonts = new NodeFontProvider(this.fontRegistry);
   }
 
@@ -519,7 +520,7 @@ export class StudioSession {
     if (errors.length) return { exported: false, blocked_by: errors.map((c) => (c.toolpath ? `${c.toolpath}: ` : '') + c.message) };
     const base = this.name().replace(/\.cnc\.json$/, '');
     const files = writeGcode(d, results.flatMap((r) => r.ops), base);
-    const dir = path.join(this.store.dir, `${base}-gcode`);
+    const dir = gcodeOutputDir(APP_ROOT, this.store.dir, base);
     const out = [];
     for (const f of files) {
       const v = verifyGcode(d, f);

@@ -31,7 +31,7 @@ export function buildToolbar(el: HTMLElement): void {
   const render = () => {
     el.innerHTML = '';
     for (const t of TOOLS) {
-      el.append(h('button', { class: 'tool' + (store.state.tool === t.id ? ' active' : ''), title: `${t.label} (${t.key})\n${t.help}`, onclick: () => store.setTool(t.id) }, h('span', { class: 'ti' }, t.icon), h('span', { class: 'tl' }, t.label.split(' ')[0])));
+      el.append(h('button', { class: 'tool' + (store.state.tool === t.id ? ' active' : ''), title: `${t.label} (${t.key})\n${t.help}`, onclick: () => { if (store.state.view !== '2d') store.setView('2d'); store.setTool(t.id); } }, h('span', { class: 'ti' }, t.icon), h('span', { class: 'tl' }, t.label.split(' ')[0])));
     }
   };
   store.subscribe((_s, k) => k === 'tool' && render());
@@ -335,7 +335,7 @@ export function buildRightPanel(el: HTMLElement, canvas: DesignCanvas, renderToo
   const render = () => {
     tabs.innerHTML = '';
     for (const [id, label] of [['design', 'Design'], ['relief', '3D Relief'], ['toolpaths', 'Toolpaths']] as const) {
-      tabs.append(h('button', { class: 'tab' + (store.state.panel === id ? ' active' : ''), onclick: () => store.setPanel(id) }, label));
+      tabs.append(h('button', { class: 'tab' + (store.state.panel === id ? ' active' : ''), onclick: () => { store.setPanel(id); if (id === 'design' && store.state.view !== '2d') store.setView('2d'); } }, label));
     }
     rebuildKeepingFocus(body, () => {
       body.innerHTML = '';

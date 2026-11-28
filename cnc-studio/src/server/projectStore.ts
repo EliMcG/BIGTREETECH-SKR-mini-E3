@@ -73,18 +73,67 @@ export const CONFIG_FILE = 'cnc-studio.config.json';
 export interface AppConfig {
   /** where projects, tool library, machines and G-code are kept */
   projectsDir?: string;
+  /** where exported G-code goes (default: <projects>/<project>-gcode) */
+  gcodeDir?: string;
 }
+
+/** Preferences kept INSIDE the projects folder, so a shared (OneDrive) folder shares them too. */
+export interface Prefs {
+  newProject: { width: number; height: number; thickness: number; material: string };
+  safeZ: number;
+  autosave: boolean;
+  snap: boolean;
+  /** snap grid, inches */
+  snapStep: number;
+}
+
+export const DEFAULT_PREFS: Prefs = { newProject: { width: 12, height: 8, thickness: 0.75, material: 'Pine' }, safeZ: 0.2, autosave: true, snap: true, snapStep: 0.0625 };
+
+export function readPrefs(projectsDir: string): Prefs {
+  try {
+    const p = JSON.parse(fs.readFileSync(path.join(projectsDir, 'settings.json'), 'utf8'));
+    return { ...DEFAULT_PREFS, ...p, newProject: { ...DEFAULT_PREFS.newProject, ...(p.newProject ?? {}) } };
+  } catch {
+    return { ...DEFAULT_PREFS, newProject: { ...DEFAULT_PREFS.newProject } };
+  }
+}
+
+export function validatePrefs(p: any): string[] {
+  const e: string[] = [];
+  const pos = (v: unknown, n: string) => !(typeof v === 'number' && Number.isFinite(v) && v > 0) && e.push(`${n} must be a positive number`);
+  pos(p?.newProject?.width, 'width');
+  pos(p?.newProject?.height, 'height');
+  pos(p?.newProject?.thickness, 'thickness');
+  pos(p?.safeZ, 'safe height');
+  pos(p?.snapStep, 'snap step');
+  if (typeof p?.autosave !== 'boolean' || typeof p?.snap !== 'boolean') e.push('autosave and snap must be on or off');
+  return e;
+}
+
+export function writePrefs(projectsDir: string, prefs: Prefs): void {
+  fs.writeFileSync(path.join(projectsDir, 'settings.json'), JSON.stringify(prefs, null, 2));
+}
+
+/** Folder for exported G-code of a project. */
+export function gcodeOutputDir(appRoot: string, projectsDir: string, project: string): string {
+  const custom = readConfig(appRoot).gcodeDir;
+  return custom ? path.resolve(custom) : path.join(projectsDir, `${project}-gcode`);
+}
+
+/** The config file lives in the program folder (CNC_CONFIG_DIR overrides that, used by the automated tests). */
+const configPath = (appRoot: string) => path.join(process.env.CNC_CONFIG_DIR || appRoot, CONFIG_FILE);
 
 export function readConfig(appRoot: string): AppConfig {
   try {
-    return JSON.parse(fs.readFileSync(path.join(appRoot, CONFIG_FILE), 'utf8'));
+    return JSON.parse(fs.readFileSync(configPath(appRoot), 'utf8'));
   } catch {
     return {};
   }
 }
 
 export function writeConfig(appRoot: string, cfg: AppConfig): void {
-  fs.writeFileSync(path.join(appRoot, CONFIG_FILE), JSON.stringify(cfg, null, 2));
+  fs.mkdirSync(path.dirname(configPath(appRoot)), { recursive: true });
+  fs.writeFileSync(configPath(appRoot), JSON.stringify(cfg, null, 2));
 }
 
 /** Projects folder: $CNC_PROJECTS_DIR, else the config file's projectsDir, else <app>/projects. */

@@ -1,7 +1,8 @@
 /** Right-hand "Toolpaths" tab: create/edit toolpaths, tools, safety checks, simulate, export. */
 import type { Design, DrillToolpath, Finish3DToolpath, PocketToolpath, ProfileToolpath, Rough3DToolpath, Toolpath, VCarveToolpath } from '../core/design';
 import { defaultCam, newId } from '../core/design';
-import { Material, Tool, ToolType, cloneDefaultTools, makeTool, maxCutDepth, suggestFeeds } from '../core/tools';
+import { Material, Tool, cloneDefaultTools, maxCutDepth, suggestFeeds } from '../core/tools';
+import { MATERIALS, getLibrary, newToolDialog, saveToLibrary } from './toolsManager';
 import { machineOf } from '../core/machine';
 import { formatDuration } from '../core/cam/estimate';
 import { formatLength } from '../core/units';
@@ -174,61 +175,18 @@ function toolpathEditor(d: Design, tp: Toolpath): HTMLElement {
   return h('div', { class: 'tp-edit' }, ...parts);
 }
 
-async function getLibrary(): Promise<Tool[]> {
-  try {
-    return (await api.getToolLibrary()) ?? cloneDefaultTools();
-  } catch {
-    return cloneDefaultTools();
-  }
-}
-
-async function saveToLibrary(tools: Tool[]): Promise<void> {
-  const lib = await getLibrary();
-  for (const t of tools) {
-    const i = lib.findIndex((x) => x.id === t.id);
-    if (i >= 0) lib[i] = { ...t };
-    else lib.push({ ...t });
-  }
-  await api.saveToolLibrary(lib);
-}
-
-const MATERIALS: [Material, string][] = [['softwood', 'Softwood (pine)'], ['hardwood', 'Hardwood (oak, maple)'], ['mdf', 'MDF / plywood'], ['plastic', 'Plastic / acrylic'], ['foam', 'Foam (XPS / EPS)']];
-
-function newToolDialog(): void {
-  let type: ToolType = 'flat';
-  let dia = 0.125, flutes = 2, angle = 60, flute = 0, material: Material = 'softwood', toLib = true;
-  const body = h('div', {});
-  const render = () => {
-    body.innerHTML = '';
-    const preview = makeTool('preview', type, dia, { flutes, angle, fluteLength: flute || undefined });
-    Object.assign(preview, suggestFeeds(preview, material));
-    body.append(
-      row('Type', select(type, [['flat', 'Flat end mill'], ['ball', 'Ball nose'], ['vbit', 'V-bit']], (v) => { type = v; render(); })),
-      row(type === 'vbit' ? 'Widest diameter' : 'Diameter', lengthInput(dia, (v) => { dia = v; render(); }, { min: 0.005, title: 'e.g. 1/8, 3/16, 6mm' })),
-      type === 'vbit' ? row('Angle °', numberInput(angle, (v) => { angle = v; render(); }, { min: 10, max: 170 })) : h('span'),
-      row('Flutes', numberInput(flutes, (v) => { flutes = v; render(); }, { min: 1, max: 8, integer: true })),
-      row('Flute length', lengthInput(flute || preview.fluteLength, (v) => { flute = v; render(); }, { min: 0.01, title: 'length of the cutting part; measure the bit' })),
-      row('Material', select(material, MATERIALS, (v) => { material = v; render(); })),
-      h('div', { class: 'hint' }, `Will be: ${preview.name}. Feed ${preview.feed} in/min, plunge ${preview.plunge}, ${formatLength(preview.stepdown, 4)}" per pass, at about ${preview.rpm} RPM.`),
-      row('Also save to my library', h('input', { type: 'checkbox', checked: toLib, onchange: (e: Event) => (toLib = (e.target as HTMLInputElement).checked) })),
-    );
-  };
-  render();
-  const dlg = modal('New tool', body, [
-    button('Cancel', () => dlg.close()),
-    button('Add tool', async () => {
-      (document.activeElement as HTMLElement | null)?.blur();
-      await new Promise((r) => setTimeout(r, 0));
-      const t = makeTool(newId('tool'), type, dia, { flutes, angle, fluteLength: flute || undefined });
-      Object.assign(t, suggestFeeds(t, material));
+function newToolDialogHere(): void {
+  newToolDialog({
+    title: 'New tool',
+    askLibrary: true,
+    onCreate: async (t, toLib) => {
       store.commit((d) => ({ ...d, tools: [...d.tools, t] }));
       tpUi.toolOpen = t.id;
       if (toLib) {
         try { await saveToLibrary([t]); } catch (e) { store.toast('Not saved to library: ' + (e as Error).message, 'warn'); }
       }
-      dlg.close();
-    }, { class: 'primary' }),
-  ]);
+    },
+  });
 }
 
 async function addFromLibraryDialog(): Promise<void> {
@@ -310,7 +268,7 @@ async function doExport(): Promise<void> {
     );
   });
   const folder = saved[0]?.path.replace(/[\\/][^\\/]+$/, '') ?? '';
-  modal(
+  const ready = modal(
     'G-code ready',
     h(
       'div',
@@ -322,6 +280,7 @@ async function doExport(): Promise<void> {
       r.files.length > 1 ? h('p', { class: 'warn' }, 'Run the files in order. Between files: change the bit, then RE-ZERO Z (X/Y stay the same).') : null,
       r.checks.length ? h('p', { class: 'hint' }, `${r.checks.length} warning(s); see the Checks list.`) : null,
     ),
+    [button('Open G-code folder', () => void api.openFolder('gcode', base).catch((e) => store.toast((e as Error).message, 'error'))), button('Close', () => ready.close(), { class: 'primary' })],
   );
 }
 
@@ -421,7 +380,7 @@ export function buildToolpathPanel(el: HTMLElement, onSimulate: () => void): () 
         h(
           'div',
           { class: 'btns' },
-          button('+ New tool', () => newToolDialog()),
+          button('+ New tool', () => newToolDialogHere()),
           button('Add from library', () => void addFromLibraryDialog()),
           button('Save all to library', async () => {
             try {

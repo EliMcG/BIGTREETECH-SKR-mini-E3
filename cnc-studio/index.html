@@ -4,7 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CNC Studio</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%231e88e5'/><path d='M4 12 8 4l4 8' stroke='white' stroke-width='2' fill='none'/></svg>" />
+    <link rel="icon" type="image/png" href="/icon-256.png" />
+    <link rel="apple-touch-icon" href="/icon-256.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#1e88e5" />
   </head>
   <body>
     <div id="app">
@@ -14,6 +17,8 @@
       <main id="stage">
         <div id="view2d"></div>
         <div id="view3d" hidden></div>
+        <button id="back2d" type="button" hidden title="Back to the design window (Esc)">← Back to design</button>
+        <div id="hint3d" hidden>Drag to turn · scroll to zoom · right-drag to move</div>
       </main>
       <aside id="panel"></aside>
       <footer id="statusbar"></footer>

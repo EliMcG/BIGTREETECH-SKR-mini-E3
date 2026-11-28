@@ -73,22 +73,29 @@ const made = [];
 if (!args['skip-shortcuts']) {
   if (win) {
     const icon = path.join(app, 'installer', 'windows', 'cnc-studio.ico');
+    const vbs = path.join(app, 'installer', 'windows', 'launch.vbs');
     const start = path.join(app, 'installer', 'windows', 'start.cmd');
     const update = path.join(app, 'installer', 'windows', 'update.cmd');
     const ps = (s) => s.replace(/'/g, "''");
+    const wscript = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
+    const cmd = process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe';
     const script = `
 $sh = New-Object -ComObject WScript.Shell
 $desk = [Environment]::GetFolderPath('Desktop')
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'CNC Studio'
 New-Item -ItemType Directory -Force -Path $menu | Out-Null
-function Make($path, $target, $desc, $style) {
-  $l = $sh.CreateShortcut($path); $l.TargetPath = '${ps(process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe')}'
-  $l.Arguments = '/c "' + $target + '"'; $l.WorkingDirectory = '${ps(app)}'; $l.IconLocation = '${ps(icon)}'
+# remove icons made by older versions of the installer
+foreach ($old in @((Join-Path $menu 'CNC Studio.lnk'), (Join-Path $desk 'CNC Studio.lnk'))) { if (Test-Path $old) { Remove-Item $old -Force } }
+function Make($path, $exe, $arguments, $desc, $style) {
+  $l = $sh.CreateShortcut($path); $l.TargetPath = $exe; $l.Arguments = $arguments
+  $l.WorkingDirectory = '${ps(app)}'; $l.IconLocation = '${ps(icon)}'
   $l.Description = $desc; $l.WindowStyle = $style; $l.Save(); Write-Output $path
 }
-Make (Join-Path $desk 'CNC Studio.lnk') '${ps(start)}' 'Start CNC Studio' 7
-Make (Join-Path $menu 'CNC Studio.lnk') '${ps(start)}' 'Start CNC Studio' 7
-Make (Join-Path $menu 'Update CNC Studio.lnk') '${ps(update)}' 'Download the latest CNC Studio' 1
+$run = '"${ps(vbs)}" "${ps(process.execPath)}"'
+Make (Join-Path $desk 'CNC Studio.lnk') '${ps(wscript)}' $run 'CNC Studio' 1
+Make (Join-Path $menu 'CNC Studio.lnk') '${ps(wscript)}' $run 'CNC Studio' 1
+Make (Join-Path $menu 'CNC Studio (with log window).lnk') '${ps(cmd)}' '/c "${ps(start)}"' 'Start CNC Studio showing the black log window (for troubleshooting)' 7
+Make (Join-Path $menu 'Update CNC Studio.lnk') '${ps(cmd)}' '/c "${ps(update)}"' 'Download the latest CNC Studio' 1
 `;
     try {
       made.push(...execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8' }).trim().split(/\r?\n/));
@@ -97,7 +104,7 @@ Make (Join-Path $menu 'Update CNC Studio.lnk') '${ps(update)}' 'Download the lat
     }
   } else if (process.platform === 'darwin') {
     const f = path.join(os.homedir(), 'Desktop', 'CNC Studio.command');
-    fs.writeFileSync(f, `#!/bin/bash\ncd "${app}"\n"${process.execPath}" scripts/start.mjs\n`);
+    fs.writeFileSync(f, `#!/bin/bash\ncd "${app}"\n"${process.execPath}" scripts/start.mjs --app\n`);
     fs.chmodSync(f, 0o755);
     made.push(f);
   } else {
@@ -105,7 +112,7 @@ Make (Join-Path $menu 'Update CNC Studio.lnk') '${ps(update)}' 'Download the lat
     for (const d of dirs) {
       if (!fs.existsSync(d)) continue;
       const f = path.join(d, 'cnc-studio.desktop');
-      fs.writeFileSync(f, `[Desktop Entry]\nType=Application\nName=CNC Studio\nExec="${process.execPath}" "${path.join(app, 'scripts', 'start.mjs')}"\nPath=${app}\nTerminal=true\nIcon=${path.join(app, 'installer', 'cnc-studio.png')}\n`);
+      fs.writeFileSync(f, `[Desktop Entry]\nType=Application\nName=CNC Studio\nExec="${process.execPath}" "${path.join(app, 'scripts', 'start.mjs')}" --app\nPath=${app}\nTerminal=false\nIcon=${path.join(app, 'installer', 'cnc-studio.png')}\n`);
       fs.chmodSync(f, 0o755);
       made.push(f);
     }

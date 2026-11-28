@@ -1,0 +1,9 @@
+{
+  "name": "CNC Studio",
+  "short_name": "CNC Studio",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e9ebee",
+  "theme_color": "#1e88e5",
+  "icons": [{ "src": "/icon-256.png", "sizes": "256x256", "type": "image/png" }]
+}

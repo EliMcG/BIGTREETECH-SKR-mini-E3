@@ -14,6 +14,23 @@ async function j<T>(r: Response): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+export interface Prefs {
+  newProject: { width: number; height: number; thickness: number; material: string };
+  safeZ: number;
+  autosave: boolean;
+  snap: boolean;
+  snapStep: number;
+}
+export interface SettingsInfo {
+  projectsDir: string;
+  gcodeDir: string;
+  gcodeDirDefault: string;
+  fontsDir: string;
+  appRoot: string;
+  platform: string;
+  prefs: Prefs;
+}
+
 export const api = {
   info: () => fetch('/api/info').then((r) => j<{ projectsDir: string; platform: string }>(r)),
   listProjects: () => fetch('/api/projects').then((r) => j<{ name: string; mtime: number; size: number }[]>(r)),
@@ -34,6 +51,14 @@ export const api = {
   getMachines: () => fetch('/api/machines').then((r) => j<import('../core/machine').MachineProfile[]>(r)),
   saveMachines: (list: import('../core/machine').MachineProfile[]) =>
     fetch('/api/machines', { method: 'PUT', body: JSON.stringify(list) }).then((r) => j<{ ok: boolean }>(r)),
+  getSettings: () => fetch('/api/settings').then((r) => j<SettingsInfo>(r)),
+  saveSettings: (body: { projectsDir?: string; gcodeDir?: string; prefs?: Prefs }) =>
+    fetch('/api/settings', { method: 'PUT', body: JSON.stringify(body) }).then((r) => j<{ ok: boolean; restartNeeded: boolean }>(r)),
+  openFolder: (which: 'projects' | 'gcode' | 'fonts' | 'app', project?: string) =>
+    fetch('/api/open-folder', { method: 'POST', body: JSON.stringify({ which, project }) }).then((r) => j<{ ok: boolean; path: string }>(r)),
+  claudeStatus: () => fetch('/api/claude/status').then((r) => j<{ connected: boolean; claudeFound: boolean }>(r)),
+  claudeConnect: () => fetch('/api/claude/connect', { method: 'POST' }).then((r) => j<{ updated: string[] }>(r)),
+  uploadFont: (name: string, bytes: ArrayBuffer) => fetch(`/api/fonts/upload?name=${encodeURIComponent(name)}`, { method: 'PUT', body: bytes }).then((r) => j<{ ok: boolean; fonts: number }>(r)),
   listFonts: () => fetch('/api/fonts').then((r) => j<FontInfo[]>(r)),
   rescanFonts: () => fetch('/api/fonts/rescan', { method: 'POST' }).then((r) => j<FontInfo[]>(r)),
   fontBytes: (id: string) => fetch(`/api/font?id=${encodeURIComponent(id)}`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('font not found')))),

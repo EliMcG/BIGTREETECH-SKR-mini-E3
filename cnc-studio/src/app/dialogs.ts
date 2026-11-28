@@ -6,6 +6,7 @@ import { formatLength } from '../core/units';
 import { api } from './api';
 import { button, h, lengthInput, row } from './dom';
 import { store } from './store';
+import { getPrefs } from './prefs';
 
 export function modal(title: string, body: HTMLElement, actions: HTMLElement[] = [], opts: { wide?: boolean } = {}): { close: () => void; el: HTMLElement } {
   const back = h('div', { class: 'modal-back' });
@@ -78,6 +79,8 @@ export async function openProjectDialog(onOpen: (name: string) => void): Promise
 export function newProjectDialog(onCreate: (d: Design, name: string) => void): void {
   let name = 'my-sign';
   const d = createDesign('My Sign');
+  const np = getPrefs().newProject;
+  d.stock = { ...d.stock, width: np.width, height: np.height, thickness: np.thickness, material: np.material };
   const nameIn = h('input', { type: 'text', value: name, oninput: () => (name = nameIn.value) }) as HTMLInputElement;
   nameIn.addEventListener('keydown', (e) => e.stopPropagation());
   const body = h(
