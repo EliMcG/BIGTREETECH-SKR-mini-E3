@@ -134,6 +134,60 @@ describe('MCP server', () => {
   }, 60000);
 });
 
+describe('image library + SVG import through Claude', () => {
+  const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="4in" height="2in" viewBox="0 0 400 200"><path id="star" d="M 200 10 L 240 90 L 330 100 L 260 160 L 280 190 L 200 140 L 120 190 L 140 160 L 70 100 L 160 90 Z"/><text x="5" y="5">x</text></svg>';
+  it('save_image copies into the library; list_images shows it; library names work as sources', async () => {
+    await call('create_project', { name: 'svgtest', width: 12, height: 8, thickness: 0.75 });
+    const { encodePng } = await import('../src/server/images');
+    const w = 100, h = 100, px = new Uint8Array(w * h * 3).fill(255);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (Math.hypot(x - 50, y - 50) < 30) px.fill(0, (y * w + x) * 3, (y * w + x) * 3 + 3);
+    const f = path.join(dir, 'disc.png');
+    fs.writeFileSync(f, encodePng(w, h, px, 3));
+    const saved = await call('save_image', { source: f, name: 'my disc' });
+    expect(saved.saved_as).toBe('my disc.png');
+    expect(fs.existsSync(path.join(dir, 'images', 'my disc.png'))).toBe(true);
+    const svgSaved = await call('save_image', { source: 'data:image/svg+xml;utf8,' + encodeURIComponent(svgText), name: 'star.svg' });
+    expect(svgSaved.saved_as).toBe('star.svg');
+    const list = await call('list_images');
+    expect(list.map((i: any) => i.name).sort()).toEqual(['my disc.png', 'star.svg']);
+    // a bare library name is enough as a source
+    const t = await call('trace_image', { source: 'my disc.png', width: 2 });
+    expect(t.shapes).toBe(1);
+    // an SVG sent to trace_image is redirected, not mangled
+    await expect(call('trace_image', { source: 'star.svg', width: 2 })).rejects.toThrow(/import_svg/);
+  }, 60000);
+
+  it('import_svg brings the shapes in as curves at the file\'s real size, or at a requested width', async () => {
+    const r = await call('import_svg', { source: 'star.svg' });
+    expect(r.shapes).toBe(1);
+    // the star spans x 70..330 and y 10..190 of a 400 x 200 file that is 4 x 2 inches
+    expect(r.width).toBeCloseTo(2.6, 3);
+    expect(r.height).toBeCloseTo(1.8, 3);
+    expect(r.warnings.join(' ')).toMatch(/text/);
+    const proj = await call('get_project');
+    const v = proj.vectors.find((x: any) => x.id === r.ids[0]);
+    expect(v.type).toBe('path');
+    expect(v.bbox.width).toBeCloseTo(2.6, 3);
+    expect(Math.abs((v.bbox.left + v.bbox.right) / 2 - 6)).toBeLessThan(1e-3); // centred on the 12" stock
+    const wide = await call('import_svg', { source: 'star.svg', width: 5, center_x: 3, center_y: 4 });
+    expect(wide.width).toBe(5);
+    expect(wide.height).toBeCloseTo(5 * (180 / 260), 3);
+    // too big for the stock gets a warning, an unknown name a clear error
+    const big = await call('import_svg', { source: 'star.svg', width: 20 });
+    expect(big.warnings.join(' ')).toMatch(/outside the stock/);
+    await expect(call('import_svg', { source: 'nothing-here.svg' })).rejects.toThrow(/No file/);
+    await expect(call('import_svg', { source: 'disc.png'.replace('disc', 'my disc') })).rejects.toThrow(/SVG/);
+  }, 60000);
+
+  it('imported shapes can be given toolpaths and pass the safety checks', async () => {
+    const proj = await call('get_project');
+    const star = proj.vectors.filter((v: any) => v.name === 'path 1').slice(0, 1).concat(proj.vectors.filter((v: any) => v.type === 'path').slice(0, 1))[0];
+    await call('add_toolpath', { type: 'vcarve', vector_ids: [star.id], tool: '60 v-bit' });
+    const c = await call('run_checks');
+    expect(c.errors).toEqual([]);
+  }, 120000);
+});
+
 import { execFileSync } from 'node:child_process';
 describe('setup-claude script', () => {
   it('adds cnc-studio to the Claude desktop config, keeps other servers, makes a backup', () => {

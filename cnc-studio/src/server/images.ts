@@ -1,5 +1,6 @@
 /** PNG/JPEG decode + PNG encode for Node (MCP server, tests). */
 import fs from 'node:fs';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import { PNG } from 'pngjs';
 import jpeg from 'jpeg-js';
@@ -17,19 +18,39 @@ export function decodeImage(buf: Buffer): RGBAImage {
   throw new Error('Only PNG and JPEG pictures are supported.');
 }
 
-/** Load a picture from a file path, a data: URL, or an http(s) URL. Returns the image + a PNG data URL. */
-export async function loadImageSource(src: string): Promise<{ img: RGBAImage; dataUrl: string }> {
-  let buf: Buffer;
-  if (src.startsWith('data:')) buf = Buffer.from(src.slice(src.indexOf(',') + 1), 'base64');
-  else if (/^https?:\/\//.test(src)) {
+/** True if these bytes are an SVG document. */
+export function looksLikeSvg(buf: Buffer): boolean {
+  return /<svg[\s>]/i.test(buf.subarray(0, 4096).toString('utf8'));
+}
+
+/**
+ * Read a picture / SVG from: a library file name (e.g. "logo.png"), a file path, an http(s) URL, or a data: URL.
+ * A bare name is looked up in the image library first.
+ */
+export async function readSource(src: string, libraryDir?: string): Promise<Buffer> {
+  if (src.startsWith('data:')) {
+    const comma = src.indexOf(',');
+    const meta = src.slice(0, comma), data = src.slice(comma + 1);
+    return /;base64/i.test(meta) ? Buffer.from(data, 'base64') : Buffer.from(decodeURIComponent(data), 'utf8');
+  }
+  if (/^https?:\/\//.test(src)) {
     const r = await fetch(src);
     if (!r.ok) throw new Error(`Could not download the picture (${r.status}).`);
-    buf = Buffer.from(await r.arrayBuffer());
-  } else {
-    const p = src.replace(/^~(?=\/|$)/, process.env.HOME ?? '~');
-    if (!fs.existsSync(p)) throw new Error(`No file at ${p}`);
-    buf = fs.readFileSync(p);
+    return Buffer.from(await r.arrayBuffer());
   }
+  if (libraryDir && !/[\\/]/.test(src)) {
+    const inLib = path.join(libraryDir, src);
+    if (fs.existsSync(inLib)) return fs.readFileSync(inLib);
+  }
+  const p = src.replace(/^~(?=\/|$)/, process.env.HOME ?? '~');
+  if (!fs.existsSync(p)) throw new Error(`No file at ${p}${libraryDir && !/[\\/]/.test(src) ? ' (and nothing called that in the image library)' : ''}.`);
+  return fs.readFileSync(p);
+}
+
+/** Load a raster picture (PNG/JPEG) from any source above. Also returns a downscaled PNG data URL. */
+export async function loadImageSource(src: string, libraryDir?: string): Promise<{ img: RGBAImage; dataUrl: string }> {
+  const buf = await readSource(src, libraryDir);
+  if (looksLikeSvg(buf)) throw new Error('That is an SVG file. Use import_svg to bring it in as real shapes.');
   let img = decodeImage(buf);
   // keep design files small: at most 1000 px on the long side
   const k = Math.min(1, 1000 / Math.max(img.width, img.height));

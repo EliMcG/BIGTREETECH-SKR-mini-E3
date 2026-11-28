@@ -7,6 +7,8 @@ import { api } from './api';
 import { button, h, lengthInput, row } from './dom';
 import { store } from './store';
 import { getPrefs } from './prefs';
+import { parseSvg, svgToVectors } from '../core/svg';
+import { bboxHeight, bboxValid, bboxWidth } from '../core/geom';
 
 export function modal(title: string, body: HTMLElement, actions: HTMLElement[] = [], opts: { wide?: boolean } = {}): { close: () => void; el: HTMLElement } {
   const back = h('div', { class: 'modal-back' });
@@ -170,10 +172,11 @@ function loadImage(src: Blob | string): Promise<HTMLImageElement> {
 }
 
 /** Open the trace dialog for a pasted / imported image. */
-export async function traceDialog(src: Blob | string): Promise<void> {
+export async function traceDialog(src: Blob | string, topts: { fromLibrary?: boolean } = {}): Promise<void> {
   let img: HTMLImageElement;
   try {
     img = await loadImage(src);
+    if (!img.naturalWidth || !img.naturalHeight) throw new Error('Could not read that picture (an SVG without a size?). Use Import as vectors for SVG files.');
   } catch (e) {
     store.toast((e as Error).message, 'error');
     return;
@@ -201,6 +204,8 @@ export async function traceDialog(src: Blob | string): Promise<void> {
     minArea: Math.max(8, Math.round((W * H) / 40000)),
   };
   let keepImage = false;
+  const canSave = !topts.fromLibrary && typeof src !== 'string';
+  let saveToLib = canSave;
 
   const preview = h('canvas', { class: 'trace-preview' }) as HTMLCanvasElement;
   const info = h('div', { class: 'hint' });
@@ -270,6 +275,7 @@ export async function traceDialog(src: Blob | string): Promise<void> {
     slider('Ignore specks smaller than (px²)', 0, 2000, 1, () => opts.minArea, (v) => (opts.minArea = v)),
     row('Width on stock', lengthInput(width, (v) => { width = v; draw(); }, { min: 0.01 }), sizeInfo),
     check('Keep the picture as a reference layer', () => keepImage, (v) => (keepImage = v)),
+    ...(canSave ? [row('Save a copy in my image library', h('input', { type: 'checkbox', checked: saveToLib, onchange: (e: Event) => (saveToLib = (e.target as HTMLInputElement).checked) }))] : []),
   );
   const m = modal('Trace image to vectors', body, [
     button('Cancel', () => m.close()),
@@ -290,6 +296,7 @@ export async function traceDialog(src: Blob | string): Promise<void> {
         store.commit((d) => ({ ...d, vectors: [...d.vectors, ...vecs], images: im ? [...d.images, im] : d.images }));
         store.select(vecs.map((v) => v.id));
         store.toast(`Added ${vecs.length} traced shape${vecs.length === 1 ? '' : 's'} (${formatLength(width, 3)}" wide).`);
+        if (saveToLib && typeof src !== 'string') void saveCopyToLibrary(src);
         m.close();
       },
       { class: 'primary' },
@@ -317,11 +324,112 @@ export async function pasteImageFromClipboard(): Promise<boolean> {
   return false;
 }
 
+/** A picture or SVG chosen by the user (or pasted / dropped). SVG becomes real vectors, others are traced. */
+export async function openPictureFile(f: File | Blob, name?: string): Promise<void> {
+  const fileName = name ?? (f instanceof File ? f.name : '');
+  if (/\.svg$/i.test(fileName) || f.type === 'image/svg+xml') return svgImportDialog(await f.text(), { blob: f, fileName });
+  return traceDialog(f);
+}
+
 export function importImageFile(): void {
-  const inp = h('input', { type: 'file', accept: 'image/*' }) as HTMLInputElement;
+  const inp = h('input', { type: 'file', accept: 'image/*,.svg' }) as HTMLInputElement;
   inp.onchange = () => {
     const f = inp.files?.[0];
-    if (f) void traceDialog(f);
+    if (f) void openPictureFile(f);
   };
   inp.click();
+}
+
+/** Keep a copy of a picture the user just used, in the image library. */
+export async function saveCopyToLibrary(blob: Blob, fileName?: string): Promise<void> {
+  try {
+    const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/svg+xml' ? 'svg' : blob.type === 'image/webp' ? 'webp' : 'png';
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
+    const name = fileName || (blob instanceof File ? blob.name : `pasted-${stamp}.${ext}`);
+    const r = await api.saveToLibrary(name, blob);
+    store.toast(`Saved a copy in your image library as "${r.name}".`);
+  } catch (e) {
+    store.toast('Could not save to the image library: ' + (e as Error).message, 'warn');
+  }
+}
+
+/** Import an SVG file as real, editable shapes (curves stay curves) at an exact size. */
+export function svgImportDialog(text: string, o: { blob?: Blob; fileName?: string; fromLibrary?: boolean } = {}): void {
+  let imp: ReturnType<typeof parseSvg>;
+  try {
+    imp = parseSvg(text);
+  } catch (e) {
+    store.toast((e as Error).message, 'error');
+    return;
+  }
+  const stock = store.state.design.stock;
+  if (!imp.shapes.length || !bboxValid(imp.bbox)) {
+    store.toast(imp.warnings[0] ?? 'No shapes were found in that SVG.', 'warn');
+    return;
+  }
+  const natW = bboxWidth(imp.bbox), natH = bboxHeight(imp.bbox);
+  const aspect = natH / natW;
+  const fitW = Math.min(stock.width * 0.8, (stock.height * 0.8) / aspect);
+  // a file that states its real size (inches / mm) is imported at that size when it fits on the stock
+  let width = imp.physical && natW <= stock.width && natH <= stock.height ? natW : fitW;
+  let saveToLib = !!o.blob && !o.fromLibrary;
+
+  const preview = h('canvas', { class: 'trace-preview' }) as HTMLCanvasElement;
+  const sizeInfo = h('span', { class: 'dim' });
+  const draw = () => {
+    const box = preview.parentElement?.getBoundingClientRect();
+    const maxW = Math.max(200, (box?.width ?? 600) - 4), maxH = 320;
+    const sc = Math.min(maxW / natW, maxH / natH);
+    preview.width = Math.max(1, Math.round(natW * sc));
+    preview.height = Math.max(1, Math.round(natH * sc));
+    const c = preview.getContext('2d')!;
+    c.fillStyle = '#fff';
+    c.fillRect(0, 0, preview.width, preview.height);
+    c.strokeStyle = '#1a237e';
+    c.fillStyle = 'rgba(30,136,229,0.25)';
+    c.lineWidth = 1.2;
+    for (const sh of imp.shapes) {
+      c.beginPath();
+      for (const ct of flattenPath(sh.cmds, 0.5 / sc)) {
+        ct.points.forEach(([x, y], i) => {
+          const X = (x - imp.bbox.minX) * sc, Y = (imp.bbox.maxY - y) * sc;
+          if (i === 0) c.moveTo(X, Y);
+          else c.lineTo(X, Y);
+        });
+        if (ct.closed) c.closePath();
+      }
+      c.fill('evenodd');
+      c.stroke();
+    }
+    const fits = width <= stock.width && width * aspect <= stock.height;
+    sizeInfo.textContent = `→ ${formatLength(width, 3)}" × ${formatLength(width * aspect, 3)}"${fits ? '' : '  (bigger than the stock!)'}`;
+    sizeInfo.className = fits ? 'dim' : 'warn';
+  };
+  const widthIn = lengthInput(width, (v) => { width = v; draw(); }, { min: 0.01 });
+  const body = h(
+    'div',
+    { class: 'trace' },
+    h('div', { class: 'trace-view' }, preview),
+    h('div', { class: 'hint' }, `${imp.shapes.length} shape${imp.shapes.length === 1 ? '' : 's'} found${imp.physical ? `. The file says it is ${formatLength(imp.physical.width, 3)}" × ${formatLength(imp.physical.height, 3)}".` : '.'} They are imported as real curves you can resize, move and machine.`),
+    ...imp.warnings.map((w) => h('div', { class: 'warn' }, '⚠ ' + w)),
+    row('Width on stock', widthIn, sizeInfo),
+    h('div', { class: 'btns' },
+      button('Original size', () => { width = natW; widthIn.value = formatLength(width, 4); draw(); }, { title: "The size written in the file (pixel-sized files count 96 pixels per inch)" }),
+      button('Fit to stock', () => { width = fitW; widthIn.value = formatLength(width, 4); draw(); }),
+    ),
+    ...(o.blob && !o.fromLibrary ? [row('Save a copy in my image library', h('input', { type: 'checkbox', checked: saveToLib, onchange: (e: Event) => (saveToLib = (e.target as HTMLInputElement).checked) }))] : []),
+  );
+  const m = modal(`Import SVG${o.fileName ? ': ' + o.fileName : ''}`, body, [
+    button('Cancel', () => m.close()),
+    button('Import shapes', () => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      const r = svgToVectors(imp, { width, cx: stock.width / 2, cy: stock.height / 2 });
+      store.commit((d) => ({ ...d, vectors: [...d.vectors, ...r.vectors] }));
+      store.select(r.vectors.map((v) => v.id));
+      store.toast(`Imported ${r.vectors.length} shape${r.vectors.length === 1 ? '' : 's'} (${formatLength(r.width, 3)}" × ${formatLength(r.height, 3)}").`);
+      if (saveToLib && o.blob) void saveCopyToLibrary(o.blob, o.fileName);
+      m.close();
+    }, { class: 'primary' }),
+  ], { wide: true });
+  requestAnimationFrame(draw);
 }

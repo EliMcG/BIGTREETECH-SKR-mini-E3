@@ -24,8 +24,9 @@ import { writeGcode, verifyGcode } from '../core/cam/gcode';
 import { camFor, estimateSeconds, formatDuration } from '../core/cam/estimate';
 import { FontRegistry } from '../server/fontScan';
 import { NodeFontProvider } from '../server/nodeFonts';
-import { CONTROL_FILE, ProjectStore, gcodeOutputDir, projectsDirFromEnv } from '../server/projectStore';
-import { decodeImage, loadImageSource } from '../server/images';
+import { CONTROL_FILE, ProjectStore, gcodeOutputDir, libraryDir, listLibrary, projectsDirFromEnv, saveToLibrary } from '../server/projectStore';
+import { decodeImage, loadImageSource, looksLikeSvg, readSource } from '../server/images';
+import { parseSvg, svgToVectors } from '../core/svg';
 import type { RGBAImage } from '../core/trace';
 
 export const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -240,7 +241,7 @@ export class StudioSession {
   }
 
   async traceImage(o: { source: string; width: number; center_x?: number; center_y?: number; threshold?: number; invert?: boolean; smooth?: boolean; detail?: number; keep_reference?: boolean }) {
-    const { img, dataUrl } = await loadImageSource(o.source);
+    const { img, dataUrl } = await loadImageSource(o.source, libraryDir(this.store.dir));
     const { otsuThreshold } = await import('../core/trace');
     return this.edit((d) => {
       const height = (o.width * img.height) / img.width;
@@ -255,6 +256,41 @@ export class StudioSession {
       });
       if (o.keep_reference) d.images.push({ id: newId('img'), name: 'Traced picture', dataUrl, x: cx - o.width / 2, y: cy - height / 2, width: o.width, height, opacity: 0.4 });
       return { ids, shapes: shapes.length, width: r4(o.width), height: r4(height) };
+    });
+  }
+
+  // ---------------- image library ----------------
+
+  listImages() {
+    return listLibrary(this.store.dir).map((f) => ({ name: f.name, kind: /\.svg$/i.test(f.name) ? 'svg (use import_svg)' : 'picture (use trace_image or add_heightmap)', size_kb: Math.round(f.size / 1024), modified: new Date(f.mtime).toISOString() }));
+  }
+
+  /** Copy a picture / SVG (path, URL or data URL) into the image library. */
+  async saveImage(o: { source: string; name?: string }) {
+    const buf = await readSource(o.source, libraryDir(this.store.dir));
+    const isSvg = looksLikeSvg(buf);
+    let name = o.name;
+    if (!name) {
+      const tail = /^https?:|^data:/.test(o.source) ? '' : o.source.split(/[\\/]/).pop() ?? '';
+      name = tail || `picture-${Date.now().toString(36)}`;
+    }
+    if (!/\.(png|jpe?g|gif|bmp|webp|svg)$/i.test(name)) name += isSvg ? '.svg' : buf[0] === 0xff ? '.jpg' : '.png';
+    return { saved_as: saveToLibrary(this.store.dir, name, buf), folder: libraryDir(this.store.dir) };
+  }
+
+  /** Import an SVG as real, editable shapes at an exact size. */
+  async importSvg(o: { source: string; width?: number; height?: number; center_x?: number; center_y?: number }) {
+    const buf = await readSource(o.source, libraryDir(this.store.dir));
+    const imp = parseSvg(buf.toString('utf8'));
+    if (!imp.shapes.length) throw new Error(imp.warnings[0] ?? 'No shapes were found in that SVG.');
+    return this.edit((d) => {
+      const natW = imp.bbox.maxX - imp.bbox.minX, natH = imp.bbox.maxY - imp.bbox.minY;
+      const fit = Math.min(d.stock.width * 0.8, (d.stock.height * 0.8 * natW) / natH);
+      const width = o.width ?? (o.height ? undefined : imp.physical && natW <= d.stock.width && natH <= d.stock.height ? natW : fit);
+      const r = svgToVectors(imp, { width, height: o.height, cx: o.center_x ?? d.stock.width / 2, cy: o.center_y ?? d.stock.height / 2 });
+      d.vectors.push(...r.vectors);
+      const off = r.vectors.some((v) => { const b = vectorBBox(v, this.fonts); return !!b && (b.minX < 0 || b.minY < 0 || b.maxX > d.stock.width || b.maxY > d.stock.height); });
+      return { ids: r.vectors.map((v) => v.id), names: r.vectors.map((v) => v.name), shapes: r.vectors.length, width: r4(r.width), height: r4(r.height), warnings: [...imp.warnings, ...(off ? ['Part of the artwork is outside the stock.'] : [])] };
     });
   }
 
@@ -326,7 +362,7 @@ export class StudioSession {
   }
 
   async addHeightmap(o: { source: string; width: number; center_x?: number; center_y?: number; max_height?: number; invert?: boolean; mode?: CombineMode; name?: string }) {
-    const { img, dataUrl } = await loadImageSource(o.source);
+    const { img, dataUrl } = await loadImageSource(o.source, libraryDir(this.store.dir));
     this.decoded.set(dataUrl, img);
     return this.edit((d) => {
       const h = (o.width * img.height) / img.width;

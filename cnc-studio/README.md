@@ -94,6 +94,25 @@ The folder is stored in `cnc-studio.config.json` in the program folder. The
    top of the stock (or the spoilboard if you chose that), and run the files in order.
    Re-zero Z after each bit change.
 
+## Pictures, SVG files and your image library
+
+* **🖼 Images** (top bar) opens your **image library**: pictures and SVG files kept on this computer, in
+  the `images` folder inside your projects folder (so they sync with OneDrive along with everything else).
+  **+ Add pictures…**, drag files into the window, or **Paste from clipboard**. Search, rename, delete,
+  **Open folder**. PNG, JPEG, GIF, BMP, WebP and SVG are supported.
+* Click a picture to use it:
+  * **Trace to vectors…** turns a picture into shapes you can cut (adjust threshold and detail, set the exact width).
+  * **Import as vectors…** (SVG files) reads the real shapes: every curve stays sharp, nothing is guessed from
+    pixels. A file that states its real size (inches / mm) comes in at that size. This is much better than
+    tracing for logos and clip art, so prefer SVG when you can get it.
+  * **Add as reference picture** shows it faintly under your drawing as a guide (never cut).
+  * **Use as height map** (pictures): 3D relief, white = high.
+* **Import picture** and **Paste picture** (top bar), dragging a file onto the window, and pasting SVG text copied
+  from Inkscape all go straight to the same windows, with a tick-box to **save a copy in your library**
+  (on by default).
+* SVG limits: text inside an SVG is not imported (in Inkscape use *Path → Object to Path* first, or add the
+  text in CNC Studio), and clones (`<use>`), clip paths and masks are skipped. You get a warning when that happens.
+
 ## 3D reliefs (sculpted carvings)
 
 1. Draw closed shapes (or text) for each part of the carving.
@@ -140,7 +159,7 @@ The Toolpaths tab → Tools list also lets you add and edit bits for the open pr
 | T | Text (click where the text starts) |
 | H or Space-drag | Pan · mouse wheel = zoom · F = zoom to stock |
 | Esc (in 3D) | Back to the design window. The **← Back to design** button, the **Design** tab, and any drawing tool do the same |
-| Ctrl+V | Paste a copied picture → trace it to vectors |
+| Ctrl+V | Paste a copied picture → trace it; pasted SVG text → import as shapes |
 | Delete · Ctrl+D · Ctrl+Z / Ctrl+Y · Ctrl+S | Delete · duplicate · undo / redo · save |
 | Arrow keys | Nudge 1/16" (hold Shift for 1/4") |
 

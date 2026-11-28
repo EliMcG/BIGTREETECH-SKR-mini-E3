@@ -333,6 +333,9 @@ checked move by move against the toolpaths before it is saved.
 
 ## Files next to your projects
 
+* `projects/images/`: your image library (pictures and SVG files). Designs never depend on it: traced or imported shapes are stored inside the design file
+* `projects/settings.json`: your preferences
+* `projects/fonts/`: fonts you added
 * `projects/tool-library.json`: your tool library
 * `projects/machines.json`: your machine profiles
 * `projects/<name>-gcode/*.nc`: exported G-code

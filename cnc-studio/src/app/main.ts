@@ -4,7 +4,8 @@ import { Design, createDesign, parseDesign, serializeDesign } from '../core/desi
 import { formatLength } from '../core/units';
 import { api } from './api';
 import { DesignCanvas } from './canvas';
-import { downloadDesign, importImageFile, newProjectDialog, openProjectDialog, pasteImageFromClipboard, saveAsDialog, traceDialog, uploadDesign } from './dialogs';
+import { downloadDesign, importImageFile, newProjectDialog, openPictureFile, openProjectDialog, pasteImageFromClipboard, saveAsDialog, svgImportDialog, traceDialog, uploadDesign } from './dialogs';
+import { imageLibraryDialog } from './imageLibrary';
 import { button, h } from './dom';
 import { fonts } from './fontsClient';
 import { geom } from './geomCache';
@@ -61,7 +62,8 @@ function buildTopBar(): void {
     redoBtn,
     h('span', { class: 'sep' }),
     button('Paste picture', () => void pasteImageFromClipboard(), { title: 'Trace a picture from the clipboard into vectors (or press Ctrl+V on the drawing)' }),
-    button('Import picture', importImageFile, { title: 'Trace an image file into vectors' }),
+    button('Import picture', importImageFile, { title: 'Trace a picture, or import an SVG file as real shapes' }),
+    button('🖼 Images', () => void imageLibraryDialog(), { title: 'Your image library: pictures and SVG files kept on this computer' }),
     h('span', { class: 'sep' }),
     h('span', { class: 'segs' }, v2, v3),
     h('span', { class: 'spacer' }),
@@ -188,6 +190,13 @@ function bindKeys(): void {
         }
       }
     }
+    // SVG text copied from Inkscape / Illustrator / a web page
+    const plain = e.clipboardData?.getData('text/plain') ?? '';
+    if (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(plain)) {
+      e.preventDefault();
+      svgImportDialog(plain, { blob: new Blob([plain], { type: 'image/svg+xml' }) });
+      return;
+    }
     // an SVG/HTML <img> copied from a web page arrives as html with a src URL
     const html = e.clipboardData?.getData('text/html');
     const m = html?.match(/<img[^>]+src="(data:image\/[^"]+)"/i);
@@ -202,9 +211,10 @@ function bindKeys(): void {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => {
     e.preventDefault();
+    if (document.querySelector('.modal-back')) return;
     const f = e.dataTransfer?.files?.[0];
     if (!f) return;
-    if (f.type.startsWith('image/')) void traceDialog(f);
+    if (f.type.startsWith('image/') || /\.svg$/i.test(f.name)) void openPictureFile(f);
     else if (f.name.endsWith('.json')) f.text().then((t) => { try { const d = parseDesign(t); store.load(d, f.name.endsWith('.cnc.json') ? f.name : f.name.replace(/\.json$/, '.cnc.json')); canvas.fit(); void store.save(); } catch (err) { store.toast((err as Error).message, 'error'); } });
   });
 }
