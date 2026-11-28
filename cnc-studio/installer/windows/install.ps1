@@ -5,7 +5,8 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Repo   = 'EliMcG/BIGTREETECH-SKR-mini-E3'
-$Branch = 'claude/cnc-design-cam-app-cyv7jh'
+# 'master' once CNC Studio is merged there; the development branch as a fallback
+$Branches = @('master', 'claude/cnc-design-cam-app-cyv7jh')
 $Dest   = Join-Path $env:LOCALAPPDATA 'Programs\CNC Studio'
 
 function Say($t) { Write-Host $t -ForegroundColor Cyan }
@@ -53,13 +54,18 @@ Say ("Node.js " + (& node -v) + ' is ready.')
 Say 'Downloading CNC Studio...'
 $tmp = Join-Path $env:TEMP ('cnc-studio-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
-$zip = Join-Path $tmp 'app.zip'
-try {
-  Invoke-WebRequest "https://codeload.github.com/$Repo/zip/refs/heads/$Branch" -OutFile $zip
-} catch { Fail "Download failed: $($_.Exception.Message)`nCheck the internet connection and try again." }
-Expand-Archive -Path $zip -DestinationPath $tmp -Force
-$src = Get-ChildItem -Path $tmp -Directory | ForEach-Object { Join-Path $_.FullName 'cnc-studio' } | Where-Object { Test-Path (Join-Path $_ 'package.json') } | Select-Object -First 1
-if (-not $src) { Fail 'The download did not contain CNC Studio.' }
+$src = $null
+foreach ($Branch in $Branches) {
+  $zip = Join-Path $tmp 'app.zip'
+  $out = Join-Path $tmp ('x' + [guid]::NewGuid().ToString('N'))
+  try {
+    Invoke-WebRequest "https://codeload.github.com/$Repo/zip/refs/heads/$Branch" -OutFile $zip
+    Expand-Archive -Path $zip -DestinationPath $out -Force
+  } catch { continue }
+  $src = Get-ChildItem -Path $out -Directory | ForEach-Object { Join-Path $_.FullName 'cnc-studio' } | Where-Object { Test-Path (Join-Path $_ 'package.json') } | Select-Object -First 1
+  if ($src) { break }
+}
+if (-not $src) { Fail 'Could not download CNC Studio. Check the internet connection and try again.' }
 
 # --- 3. Copy into place (keeps settings, installed parts and any old projects) -
 Say "Installing to $Dest ..."

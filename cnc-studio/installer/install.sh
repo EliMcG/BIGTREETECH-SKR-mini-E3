@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # CNC Studio installer / updater for Mac and Linux.
-#   curl -fsSL https://raw.githubusercontent.com/EliMcG/BIGTREETECH-SKR-mini-E3/refs/heads/claude/cnc-design-cam-app-cyv7jh/cnc-studio/installer/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/EliMcG/BIGTREETECH-SKR-mini-E3/refs/heads/master/cnc-studio/installer/install.sh | bash
 # Needs Node.js 20+ (https://nodejs.org). Projects (~/Documents/CNC Studio) are never touched by updates.
 set -euo pipefail
 REPO="EliMcG/BIGTREETECH-SKR-mini-E3"
-BRANCH="${CNC_BRANCH:-claude/cnc-design-cam-app-cyv7jh}"
+# 'master' once CNC Studio is merged there; the development branch as a fallback
+BRANCHES="${CNC_BRANCH:-master claude/cnc-design-cam-app-cyv7jh}"
 DEST="${CNC_DEST:-$HOME/.local/share/cnc-studio}"
 [ "$(uname)" = "Darwin" ] && DEST="${CNC_DEST:-$HOME/Applications/CNC Studio}"
 
@@ -18,9 +19,15 @@ echo "Node.js $(node -v) is ready."
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 echo "Downloading CNC Studio..."
-curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" | tar xz -C "$TMP"
-SRC="$(find "$TMP" -maxdepth 2 -type d -name cnc-studio | head -n 1)"
-[ -f "$SRC/package.json" ] || { echo "The download did not contain CNC Studio."; exit 1; }
+SRC=""
+for BRANCH in $BRANCHES; do
+  OUT="$TMP/$RANDOM"; mkdir -p "$OUT"
+  curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" 2>/dev/null | tar xz -C "$OUT" 2>/dev/null || continue
+  SRC="$(find "$OUT" -maxdepth 2 -type d -name cnc-studio | head -n 1)"
+  [ -n "$SRC" ] && [ -f "$SRC/package.json" ] && break
+  SRC=""
+done
+[ -n "$SRC" ] || { echo "Could not download CNC Studio. Check the internet connection."; exit 1; }
 
 echo "Installing to $DEST ..."
 mkdir -p "$DEST"

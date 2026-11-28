@@ -15,7 +15,7 @@ and works in **inches**.
 ## Install (the easy way)
 
 ### Windows
-1. Download **[CNC-Studio-Setup.bat](https://raw.githubusercontent.com/EliMcG/BIGTREETECH-SKR-mini-E3/refs/heads/claude/cnc-design-cam-app-cyv7jh/cnc-studio/installer/CNC-Studio-Setup.bat)**
+1. Download **[CNC-Studio-Setup.bat](https://raw.githubusercontent.com/EliMcG/BIGTREETECH-SKR-mini-E3/refs/heads/master/cnc-studio/installer/CNC-Studio-Setup.bat)**
    (right-click the link, **Save link as…**, save to Downloads).
 2. Double-click it. If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway**.
    (The file is a plain-text script, so it isn't "signed" like store apps; you can open it in Notepad to read it.)
@@ -29,7 +29,7 @@ Your projects are never touched.
 ### Mac / Linux
 Install Node.js LTS from <https://nodejs.org>, then in a Terminal:
 ```
-curl -fsSL https://raw.githubusercontent.com/EliMcG/BIGTREETECH-SKR-mini-E3/refs/heads/claude/cnc-design-cam-app-cyv7jh/cnc-studio/installer/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/EliMcG/BIGTREETECH-SKR-mini-E3/refs/heads/master/cnc-studio/installer/install.sh | bash
 ```
 It adds a **CNC Studio** launcher (Mac: on the Desktop; Linux: in the applications menu).
 
@@ -51,7 +51,6 @@ Only needed if you want to work on the code.
 2. ```
    git clone https://github.com/EliMcG/BIGTREETECH-SKR-mini-E3.git
    cd BIGTREETECH-SKR-mini-E3
-   git checkout claude/cnc-design-cam-app-cyv7jh
    cd cnc-studio
    npm install
    npm start
