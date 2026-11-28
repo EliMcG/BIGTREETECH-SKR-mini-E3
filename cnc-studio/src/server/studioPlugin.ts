@@ -7,6 +7,7 @@
  *   GET  /api/fonts                -> fonts found on this computer
  *   GET  /api/font?id=...          -> font file bytes
  *   POST /api/fonts/rescan
+ *   GET/PUT /api/settings, POST /api/open-folder, /api/claude/*, PUT /api/fonts/upload
  * Live updates: when a design file changes on disk and it wasn't us, the
  * browser gets a "studio:file-changed" message and reloads it.
  */
@@ -16,7 +17,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin, ViteDevServer } from 'vite';
 import chokidar from 'chokidar';
 import { FontRegistry } from './fontScan';
-import { CONTROL_FILE, PROJECT_EXT, ProjectStore, projectsDirFromEnv, readConfig, writeConfig } from './projectStore';
+import { spawn, spawnSync } from 'node:child_process';
+import { CONTROL_FILE, PROJECT_EXT, ProjectStore, gcodeOutputDir, projectsDirFromEnv, readConfig, readPrefs, validatePrefs, writeConfig, writePrefs } from './projectStore';
 import { parseDesign } from '../core/design';
 import { validateTool } from '../core/tools';
 import { defaultMachines, validateMachine } from '../core/machine';
@@ -48,10 +50,13 @@ export function studioPlugin(): Plugin {
   const appRoot = path.resolve(__dirname, '..', '..');
   let store: ProjectStore;
   const fonts = new FontRegistry(appRoot);
+  // the open app window pings every few seconds; the launcher uses this to know a window is still open
+  let lastPing = 0;
   return {
     name: 'cnc-studio-backend',
     configureServer(server: ViteDevServer) {
       store = new ProjectStore(projectsDirFromEnv(appRoot));
+      fonts.extraDirs = [path.join(store.dir, 'fonts')];
       const examplesDir = path.join(appRoot, 'examples');
       // copy examples into an empty projects folder so there's something to open
       try {
@@ -98,14 +103,77 @@ export function studioPlugin(): Plugin {
         if (!req.url?.startsWith('/api/')) return next();
         const url = new URL(req.url, 'http://localhost');
         try {
+          if (url.pathname === '/api/ping') {
+            lastPing = Date.now();
+            return sendJson(res, 200, { ok: true });
+          }
+          if (url.pathname === '/api/ping-status') return sendJson(res, 200, { ever: lastPing > 0, ageMs: lastPing ? Date.now() - lastPing : null });
           if (url.pathname === '/api/info') return sendJson(res, 200, { projectsDir: store.dir, platform: process.platform, appRoot });
+          if (url.pathname === '/api/settings' && req.method === 'GET') {
+            const cfg = readConfig(appRoot);
+            return sendJson(res, 200, { projectsDir: store.dir, gcodeDir: cfg.gcodeDir ?? '', gcodeDirDefault: path.join(store.dir, '<project>-gcode'), fontsDir: path.join(store.dir, 'fonts'), appRoot, platform: process.platform, prefs: readPrefs(store.dir) });
+          }
           if (url.pathname === '/api/settings' && req.method === 'PUT') {
             const body = JSON.parse(await readBody(req));
-            const dir = typeof body.projectsDir === 'string' ? body.projectsDir.trim() : '';
-            if (!dir || !path.isAbsolute(dir)) return sendJson(res, 400, { error: 'Please give a full folder path, e.g. C:\\Users\\you\\OneDrive\\CNC Studio' });
+            let restartNeeded = false;
+            const cfg = readConfig(appRoot);
+            const dirOk = (d: unknown) => typeof d === 'string' && path.isAbsolute(d.trim());
+            if (body.projectsDir !== undefined) {
+              if (!dirOk(body.projectsDir)) return sendJson(res, 400, { error: 'Please give a full folder path, e.g. C:\\Users\\you\\OneDrive\\CNC Studio' });
+              fs.mkdirSync(body.projectsDir.trim(), { recursive: true });
+              const pd: string = body.projectsDir.trim();
+              cfg.projectsDir = pd;
+              restartNeeded = path.resolve(pd) !== store.dir;
+            }
+            if (body.gcodeDir !== undefined) {
+              const g = String(body.gcodeDir).trim();
+              if (g === '') delete cfg.gcodeDir;
+              else if (!dirOk(g)) return sendJson(res, 400, { error: 'Please give a full folder path for the G-code folder, or leave it empty.' });
+              else {
+                fs.mkdirSync(g, { recursive: true });
+                cfg.gcodeDir = g;
+              }
+            }
+            if (body.prefs !== undefined) {
+              const errs = validatePrefs(body.prefs);
+              if (errs.length) return sendJson(res, 400, { error: errs[0] });
+              writePrefs(store.dir, body.prefs);
+            }
+            writeConfig(appRoot, cfg);
+            return sendJson(res, 200, { ok: true, restartNeeded });
+          }
+          if (url.pathname === '/api/open-folder' && req.method === 'POST') {
+            const body = JSON.parse(await readBody(req));
+            const project = String(body.project ?? 'job').replace(/\.cnc\.json$/, '').replace(/[^\w.-]+/g, '-');
+            const dir = { projects: store.dir, gcode: gcodeOutputDir(appRoot, store.dir, project), fonts: path.join(store.dir, 'fonts'), app: appRoot }[String(body.which) as 'projects'];
+            if (!dir) return sendJson(res, 400, { error: 'unknown folder' });
             fs.mkdirSync(dir, { recursive: true });
-            writeConfig(appRoot, { ...readConfig(appRoot), projectsDir: dir });
-            return sendJson(res, 200, { ok: true, restartNeeded: path.resolve(dir) !== store.dir });
+            const [cmd, args] = process.platform === 'win32' ? ['explorer.exe', [dir]] : process.platform === 'darwin' ? ['open', [dir]] : ['xdg-open', [dir]];
+            try {
+              spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+            } catch {
+              /* no file manager available */
+            }
+            return sendJson(res, 200, { ok: true, path: dir });
+          }
+          if (url.pathname === '/api/claude/status') {
+            const r = spawnSync(process.execPath, [path.join(appRoot, 'scripts', 'setup-claude.mjs'), '--status'], { encoding: 'utf8' });
+            return sendJson(res, 200, JSON.parse(r.stdout || '{"connected":false,"claudeFound":false,"rows":[]}'));
+          }
+          if (url.pathname === '/api/claude/connect' && req.method === 'POST') {
+            const r = spawnSync(process.execPath, [path.join(appRoot, 'scripts', 'setup-claude.mjs'), '--json'], { encoding: 'utf8', env: { ...process.env, CNC_PROJECTS_DIR: process.env.CNC_PROJECTS_DIR ?? '' } });
+            const out = JSON.parse(r.stdout || '{"error":"setup failed"}');
+            return sendJson(res, out.error ? 400 : 200, out);
+          }
+          if (url.pathname === '/api/fonts/upload' && req.method === 'PUT') {
+            const name = path.basename(url.searchParams.get('name') ?? '').replace(/[^\w. -]+/g, '_');
+            if (!/\.(ttf|otf)$/i.test(name)) return sendJson(res, 400, { error: 'Only .ttf and .otf fonts can be added (not .ttc or .woff).' });
+            const chunks: Buffer[] = [];
+            let size = 0;
+            for await (const c of req) { size += (c as Buffer).length; if (size > 30 * 1024 * 1024) return sendJson(res, 400, { error: 'That font file is too big.' }); chunks.push(c as Buffer); }
+            fs.mkdirSync(path.join(store.dir, 'fonts'), { recursive: true });
+            fs.writeFileSync(path.join(store.dir, 'fonts', name), Buffer.concat(chunks));
+            return sendJson(res, 200, { ok: true, fonts: fonts.rescan().length });
           }
           if (url.pathname === '/api/projects') return sendJson(res, 200, store.list());
           if (url.pathname === '/api/project') {
@@ -123,11 +191,11 @@ export function studioPlugin(): Plugin {
             }
           }
           if (url.pathname === '/api/gcode' && req.method === 'PUT') {
-            // G-code goes next to the project: projects/<project>-gcode/<file>.nc
+            // G-code goes to the chosen G-code folder, else projects/<project>-gcode/<file>.nc
             const project = (url.searchParams.get('project') ?? 'job').replace(/\.cnc\.json$/, '').replace(/[^\w.-]+/g, '-');
             const file = (url.searchParams.get('file') ?? '').replace(/[^\w.-]+/g, '-');
             if (!file.endsWith('.nc')) return sendJson(res, 400, { error: 'file must end in .nc' });
-            const dir = path.join(store.dir, `${project}-gcode`);
+            const dir = gcodeOutputDir(appRoot, store.dir, project);
             fs.mkdirSync(dir, { recursive: true });
             fs.writeFileSync(path.join(dir, file), await readBody(req));
             return sendJson(res, 200, { ok: true, path: path.join(dir, file) });

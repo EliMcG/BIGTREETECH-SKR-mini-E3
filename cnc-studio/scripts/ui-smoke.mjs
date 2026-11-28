@@ -23,7 +23,7 @@ fs.copyFileSync(path.join(root, 'examples/welcome-sign.cnc.json'), path.join(pro
 fs.utimesSync(path.join(projDir, 'test-sign.cnc.json'), new Date(Date.now() - 60000), new Date(Date.now() - 60000));
 const PORT = 5199;
 const server = spawn(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), '--port', String(PORT), '--strictPort'], {
-  cwd: root, env: { ...process.env, CNC_PROJECTS_DIR: projDir }, stdio: ['ignore', 'pipe', 'pipe'],
+  cwd: root, env: { ...process.env, CNC_PROJECTS_DIR: projDir, CNC_CONFIG_DIR: projDir + '-cfg' }, stdio: ['ignore', 'pipe', 'pipe'],
 });
 let log = '';
 server.stdout.on('data', (d) => (log += d));
@@ -308,7 +308,7 @@ try {
 
   // machine profiles: the stock panel shows the machine; add a second machine and switch to it
   await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await page.getByRole('button', { name: '⚙' }).click();
+  await page.getByRole('button', { name: '⚙', exact: true }).click();
   await page.getByRole('button', { name: '+ New machine' }).click();
   const mName = page.locator('.modal input[type=text]').first();
   await mName.fill('Shop router 4x4');
@@ -326,7 +326,7 @@ try {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
   const mcp = new Client({ name: 'ui-test', version: '1' });
-  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'mcp.mjs')], env: { ...process.env, CNC_PROJECTS_DIR: projDir }, stderr: 'ignore' }));
+  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'mcp.mjs')], env: { ...process.env, CNC_PROJECTS_DIR: projDir, CNC_CONFIG_DIR: projDir + '-cfg' }, stderr: 'ignore' }));
   const call = async (name, args = {}) => { const r = await mcp.callTool({ name, arguments: args }); if (r.isError) throw new Error(r.content[0].text); return JSON.parse(r.content[0].text); };
   await call('create_project', { name: 'claude-sign', width: 14, height: 7, thickness: 0.75 });
   await page.waitForFunction(() => window.cncStudio.store.state.fileName === 'claude-sign.cnc.json', null, { timeout: 15000 });
@@ -344,6 +344,91 @@ try {
   check(true, 'toolpath added by Claude shows in the app with checks passing');
   await mcp.close();
 
+  // ---------------- getting back from the 3D view (reported bug) ----------------
+  const viewNow = () => page.evaluate(() => window.cncStudio.store.state.view);
+  const goTo3d = async () => { await page.getByRole('button', { name: '3D', exact: true }).click(); await page.waitForFunction(() => window.cncStudio.store.state.view === '3d'); };
+  await goTo3d();
+  check(await page.locator('#back2d').isVisible(), '3D view shows a big "Back to design" button');
+  await page.locator('#back2d').click();
+  check((await viewNow()) === '2d', 'Back to design button returns to the design window');
+  await goTo3d(); await page.getByRole('button', { name: 'Design', exact: true }).click();
+  check((await viewNow()) === '2d', 'clicking the Design tab from the 3D view returns to the design window');
+  await goTo3d(); await page.getByRole('button', { name: /Rectangle/ }).click();
+  check((await viewNow()) === '2d', 'picking a drawing tool from the 3D view returns to the design window');
+  await goTo3d(); await page.keyboard.press('Escape');
+  check((await viewNow()) === '2d', 'Esc in the 3D view returns to the design window');
+  await goTo3d(); await page.keyboard.press('r');
+  check((await viewNow()) === '2d', 'a tool shortcut key in the 3D view returns to the design window');
+  await page.keyboard.press('v');
+
+  // ---------------- Settings menu ----------------
+  const topModal = () => page.locator('.modal-back').last();
+  await page.getByRole('button', { name: '⚙ Settings' }).click();
+  await page.waitForSelector('.settings-modal');
+  await page.waitForSelector('.bit-list .obj');
+  const factory = await page.locator('.bit-list .obj').count();
+  check(factory >= 5, `Settings opens on the bit library (${factory} bits listed)`);
+  await page.screenshot({ path: path.join(out, '14-settings-bits.png') });
+  // add a new bit through the dialog
+  await page.getByRole('button', { name: '+ New bit' }).click();
+  const diaIn = topModal().locator('input.num').first();
+  await diaIn.fill('5/32'); await diaIn.press('Enter');
+  await topModal().getByRole('button', { name: 'Add tool', exact: true }).click();
+  const libPath = path.join(projDir, 'tool-library.json');
+  for (let i = 0; i < 50; i++) { if (fs.existsSync(libPath) && JSON.parse(fs.readFileSync(libPath, 'utf8')).some((t) => t.name === '5/32" flat end mill')) break; await page.waitForTimeout(100); }
+  let lib2 = JSON.parse(fs.readFileSync(libPath, 'utf8'));
+  const nb = lib2.find((t) => t.name === '5/32" flat end mill');
+  check(!!nb && Math.abs(nb.diameter - 0.15625) < 1e-9 && nb.feed > 0, `new bit saved to the library: ${nb?.name}, ${nb?.feed} in/min`);
+  // edit its feed in the form
+  const feedIn = page.locator('.tool-form .row', { hasText: 'Feed (in/min)' }).locator('input');
+  await feedIn.fill('33'); await feedIn.press('Enter');
+  for (let i = 0; i < 50; i++) { lib2 = JSON.parse(fs.readFileSync(libPath, 'utf8')); if (lib2.find((t) => t.id === nb.id).feed === 33) break; await page.waitForTimeout(100); }
+  check(lib2.find((t) => t.id === nb.id).feed === 33, 'editing a bit in Settings saves it right away (feed 33)');
+  await page.getByRole('button', { name: 'Add to this project' }).click();
+  check((await S()).design.tools.some((t) => t.id === nb.id && t.feed === 33), 'Add to this project copies the bit into the open project');
+  // preferences
+  await page.locator('.snav', { hasText: 'Preferences' }).click();
+  const widthIn = page.locator('.settings-content .row', { hasText: 'Width (X)' }).locator('input');
+  await widthIn.fill('20'); await widthIn.press('Enter');
+  await page.getByRole('button', { name: 'Save preferences' }).click();
+  for (let i = 0; i < 50 && !fs.existsSync(path.join(projDir, 'settings.json')); i++) await page.waitForTimeout(100);
+  check(JSON.parse(fs.readFileSync(path.join(projDir, 'settings.json'), 'utf8')).newProject.width === 20, 'preferences saved (new projects 20" wide)');
+  await page.screenshot({ path: path.join(out, '15-settings-preferences.png') });
+  // G-code folder
+  await page.locator('.snav', { hasText: 'Folders' }).click();
+  const gdirPath = path.join(os.tmpdir(), 'cnc-ui-gcode-' + process.pid);
+  const gcodeIn = page.locator('.settings-content input[type=text]').nth(1);
+  await gcodeIn.fill(gdirPath);
+  await page.locator('.settings-content .btns').nth(1).getByRole('button', { name: 'Save' }).click();
+  for (let i = 0; i < 50 && !fs.existsSync(path.join(projDir + '-cfg', 'cnc-studio.config.json')); i++) await page.waitForTimeout(100);
+  check(JSON.parse(fs.readFileSync(path.join(projDir + '-cfg', 'cnc-studio.config.json'), 'utf8')).gcodeDir === gdirPath, 'G-code folder setting saved');
+  await page.screenshot({ path: path.join(out, '16-settings-folders.png') });
+  // Claude + fonts + machines pages load
+  await page.locator('.snav', { hasText: 'Claude' }).click();
+  await page.waitForSelector('.settings-content .section-title');
+  check(/Claude/.test(await page.locator('.settings-content').textContent()), 'Claude page loads and shows the connection status');
+  await page.locator('.snav', { hasText: 'Fonts' }).click();
+  await page.waitForSelector('.settings-content .section-title');
+  check(/font families/.test(await page.locator('.settings-content').textContent()), 'Fonts page loads');
+  await page.locator('.snav', { hasText: 'Machines' }).click();
+  await page.waitForSelector('.settings-content .obj');
+  check(await page.locator('.settings-content .obj').count() >= 2, 'Machines page lists the machines');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  // new project dialog now uses the preferences
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  const widthDefault = await page.locator('.modal .row', { hasText: 'Width (X)' }).locator('input').inputValue();
+  check(widthDefault === '20', `New project dialog starts with the preferred width (${widthDefault}")`);
+  await page.keyboard.press('Escape');
+  // export now goes to the chosen G-code folder
+  await page.getByRole('button', { name: 'Toolpaths', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.checks .ok')?.textContent?.includes('All safety checks passed'), null, { timeout: 60000 });
+  await page.getByRole('button', { name: 'Export G-code' }).click();
+  await page.waitForSelector('.modal .files', { timeout: 60000 });
+  const exported = fs.existsSync(gdirPath) ? fs.readdirSync(gdirPath) : [];
+  check(exported.some((f) => f.endsWith('.nc')) && !!(await page.getByRole('button', { name: 'Open G-code folder' }).count()), `export went to the chosen G-code folder (${exported.join(', ')}) and offers Open G-code folder`);
+  await page.keyboard.press('Escape');
+  fs.rmSync(gdirPath, { recursive: true, force: true });
+
   check(errors.length === 0, `no browser errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
   failures++;
@@ -354,6 +439,7 @@ try {
   await browser.close();
   server.kill();
   fs.rmSync(projDir, { recursive: true, force: true });
+  fs.rmSync(projDir + '-cfg', { recursive: true, force: true });
 }
 console.log(failures ? `\n${failures} UI check(s) FAILED` : '\nAll UI checks passed');
 process.exit(failures ? 1 : 0);

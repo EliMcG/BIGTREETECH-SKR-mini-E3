@@ -14,7 +14,8 @@
     "test:ui": "node scripts/ui-smoke.mjs",
     "test:all": "npm run typecheck && npm test && npm run test:ui",
     "mcp": "node mcp.mjs",
-    "setup-claude": "node scripts/setup-claude.mjs"
+    "setup-claude": "node scripts/setup-claude.mjs",
+    "app": "node scripts/start.mjs --app"
   },
   "dependencies": {
     "@fontsource/bebas-neue": "^5.3.0",

@@ -21,7 +21,12 @@ and works in **inches**.
    (The file is a plain-text script, so it isn't "signed" like store apps; you can open it in Notepad to read it.)
 3. It installs Node.js if needed (click **Yes** if Windows asks), downloads CNC Studio, and asks two
    questions: connect Claude? start now? Press Enter for yes.
-4. From then on use the **CNC Studio** icon on the Desktop or in the Start menu.
+4. From then on use the **CNC Studio** icon on the Desktop or in the Start menu. It opens CNC Studio
+   **in its own window** (no browser tabs or address bar, its own taskbar button), starting quietly in
+   the background. **Closing that window quits CNC Studio completely.** It uses the Chrome (or Edge)
+   already on the computer.
+   * If the icon does nothing, use Start menu → CNC Studio → **CNC Studio (with log window)** to see
+     what is wrong. A log is kept in `%LOCALAPPDATA%\CNC Studio\cnc-studio.log`.
 
 **Updating:** Start menu → **CNC Studio → Update CNC Studio** (or run the setup file again).
 Your projects are never touched.
@@ -104,23 +109,25 @@ The folder is stored in `cnc-studio.config.json` in the program folder. The
 To machine it: in the **Toolpaths** tab add **3D rough** (flat end mill, removes most of the
 material in layers) and then **3D finish** (ball nose, smooth surface).
 
-## Machines and bits
+## Settings (the ⚙ Settings button, top right)
 
-* **Machines:** Design tab → Stock → **Machine** picks which machine a project is for; **⚙** adds or
-  edits machines (travel, spindle type, rapid speeds). The safety checks and G-code follow that machine.
-  Spindle types: *set by hand* (the G-code pauses so you can switch it on at the right speed),
-  *on/off by GRBL*, or *speed controlled by GRBL*.
-* **Bits:** Toolpaths tab → Tools. **+ New tool** (type, diameter, flutes, flute length, material:
-  the feeds are suggested for you), **Add from library**, **Save to my library**, and
-  **Suggest feeds** for any bit. Your library is `projects/tool-library.json` and new projects start
-  with it. **Measure the flute length of each bit**: the "tool too short" check depends on it.
+* **Bits (tools):** your bit library, shared by every project. **+ New bit** (type, diameter, flutes,
+  flute length, material: the feeds are suggested), edit any bit, **Duplicate**, **Delete**,
+  **Add to this project**, **Export…** / **Import…** (to copy your bits to another computer),
+  **Restore factory bits**. Changes save at once. Each project keeps its own copy of the bits it
+  uses, so editing the library never changes an old project by surprise.
+  **Measure the flute length of each bit**: the "tool too short" check depends on it.
+* **Machines:** travel, spindle type (*set by hand* = the G-code pauses so you can switch it on,
+  *on/off by GRBL*, *speed controlled by GRBL*) and rapid speeds. Pick a project's machine in
+  Design tab → Stock → Machine.
+* **Folders & files:** where projects are kept (use a OneDrive folder to share with another computer),
+  **where exported G-code is saved**, and **Open folder** buttons for each.
+* **Preferences:** the size/material/safe height new projects start with, autosave, snap to grid.
+* **Claude:** shows whether the Claude desktop app is connected, and a **Connect** button.
+* **Fonts:** add your own `.ttf` / `.otf` fonts (kept in your projects folder, so updates never remove
+  them), open the fonts folder, re-scan.
 
-## Fonts
-
-The app comes with Roboto, Roboto Slab, Oswald, Lobster and Bebas Neue, and
-also finds every font installed on your computer. To add a font just for the
-app, drop the `.ttf` or `.otf` file into `cnc-studio/fonts/` and choose
-**⋯ → Re-scan fonts**. (`.ttc` font collections are not supported yet.)
+The Toolpaths tab → Tools list also lets you add and edit bits for the open project.
 
 ## Quick guide
 
@@ -132,6 +139,7 @@ app, drop the `.ttf` or `.otf` file into `cnc-studio/fonts/` and choose
 | B | Curve (click = corner, click-drag = smooth point) |
 | T | Text (click where the text starts) |
 | H or Space-drag | Pan · mouse wheel = zoom · F = zoom to stock |
+| Esc (in 3D) | Back to the design window. The **← Back to design** button, the **Design** tab, and any drawing tool do the same |
 | Ctrl+V | Paste a copied picture → trace it to vectors |
 | Delete · Ctrl+D · Ctrl+Z / Ctrl+Y · Ctrl+S | Delete · duplicate · undo / redo · save |
 | Arrow keys | Nudge 1/16" (hold Shift for 1/4") |

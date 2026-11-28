@@ -1,5 +1,6 @@
 # keep the Windows scripts exactly as written (CRLF) so a downloaded copy runs correctly
 *.bat -text
 *.cmd -text
+*.vbs -text
 *.ps1 text eol=crlf
 *.ico binary

@@ -11,9 +11,8 @@ Everything stays on your computer. Claude edits your project files through a sma
 ## One-time setup (Windows)
 
 1. **Install the Claude desktop app:** <https://claude.ai/download>. Sign in with your Pro account.
-2. **Connect CNC Studio:** the CNC Studio installer asks *"Connect CNC Studio to the Claude desktop
-   app?"* Answer yes. (If you installed Claude afterwards, run **Update CNC Studio** from the Start
-   menu and answer yes this time. Developer install: run `npm run setup-claude` in the `cnc-studio` folder.)
+2. **Connect CNC Studio:** in CNC Studio click **⚙ Settings → Claude → Connect to Claude**. (The
+   installer also offers this at the end. Developer install: `npm run setup-claude` in the `cnc-studio` folder.)
    It adds CNC Studio to `%APPDATA%\Claude\claude_desktop_config.json`, keeping your other
    settings plus a `.backup` copy.
 3. **Restart Claude completely:** right-click the Claude icon near the clock → **Quit**, then open

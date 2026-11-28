@@ -49,7 +49,14 @@ class Store {
     return () => this.listeners.delete(l);
   }
   emit(kind: ChangeKind): void {
-    for (const l of this.listeners) l(this.state, kind);
+    for (const l of this.listeners) {
+      try {
+        l(this.state, kind);
+      } catch (e) {
+        // a problem in one panel must never stop the others (or the 2D/3D switch) from updating
+        console.error('listener failed for', kind, e);
+      }
+    }
   }
 
   /** Apply an edit. f returns the new design (don't mutate the old one). */

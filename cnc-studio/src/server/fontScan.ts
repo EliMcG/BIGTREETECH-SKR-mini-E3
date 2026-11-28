@@ -127,12 +127,15 @@ interface CacheEntry { mtime: number; size: number; family: string | null; style
 export class FontRegistry {
   private fonts: FontInfo[] | null = null;
   private byId = new Map<string, FontInfo>();
+  /** extra folders with your own fonts (e.g. <projects>/fonts, which survives updates) */
+  extraDirs: string[] = [];
   constructor(private appRoot: string) {}
 
   private sources(): { dir: string; source: string; filter?: (f: string) => boolean }[] {
     const nm = path.join(this.appRoot, 'node_modules', '@fontsource');
     return [
       { dir: nm, source: 'bundled', filter: (f) => /-latin-\d00-normal\.woff$/.test(f) },
+      ...this.extraDirs.map((dir) => ({ dir, source: 'user' })),
       { dir: path.join(this.appRoot, 'fonts'), source: 'user' },
       ...systemFontDirs().map((dir) => ({ dir, source: 'system' })),
     ];

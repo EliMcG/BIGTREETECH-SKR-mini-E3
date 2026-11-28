@@ -4,7 +4,7 @@ import { Design, createDesign, parseDesign, serializeDesign } from '../core/desi
 import { formatLength } from '../core/units';
 import { api } from './api';
 import { DesignCanvas } from './canvas';
-import { downloadDesign, importImageFile, modal, newProjectDialog, openProjectDialog, pasteImageFromClipboard, saveAsDialog, traceDialog, uploadDesign } from './dialogs';
+import { downloadDesign, importImageFile, newProjectDialog, openProjectDialog, pasteImageFromClipboard, saveAsDialog, traceDialog, uploadDesign } from './dialogs';
 import { button, h } from './dom';
 import { fonts } from './fontsClient';
 import { geom } from './geomCache';
@@ -15,6 +15,8 @@ import { cam } from './cam';
 import { buildToolpathPanel } from './toolpathPanel';
 import { buildReliefPanel } from './reliefPanel';
 import { loadMachines } from './machinesDialog';
+import { getPrefs, loadPrefs } from './prefs';
+import { applyPrefs, settingsDialog } from './settings';
 import { drawToolpaths } from './toolpathOverlay';
 import { cloneDefaultTools } from '../core/tools';
 
@@ -46,6 +48,7 @@ function buildTopBar(): void {
   el.append(
     h('span', { class: 'brand' }, 'CNC Studio'),
     button('New', () => newProjectDialog(async (d, name) => {
+      d.cam = { ...(d.cam ?? { safeZ: 0.2, rapidXY: 150, rapidZ: 60, spindleDelay: 3 }), safeZ: getPrefs().safeZ };
       try { const lib = await api.getToolLibrary(); d.tools = lib?.length ? lib : cloneDefaultTools(); } catch { /* keep defaults */ }
       try { const ms = await api.getMachines(); const cur = ms.find((x) => x.id === store.state.design.machine?.id) ?? ms[0]; if (cur) d.machine = { ...cur }; } catch { /* keep default */ }
       store.load(d, name); canvas.fit(); void store.save(name);
@@ -65,6 +68,7 @@ function buildTopBar(): void {
     fileLabel,
     status,
     h('label', { class: 'autosave', title: 'Save automatically after every change' }, autosave, ' Autosave'),
+    button('⚙ Settings', () => void settingsDialog('bits', { applyPrefs: (p) => { applyPrefs(canvas.options, p); store.emit('status'); } }), { title: 'Bits, machines, folders, preferences, Claude, fonts' }),
     button('⋯', () => moreMenu(), { title: 'More', class: 'icon big' }),
   );
   const update = () => {
@@ -88,43 +92,13 @@ function moreMenu(): void {
     { class: 'menu' },
     button('Download design file (.json)', () => { downloadDesign(store.state.design, store.state.fileName); close(); }),
     button('Load design file from disk…', () => { uploadDesign((d, name) => { store.load(d, name); canvas.fit(); void store.save(name); }); close(); }),
-    button('Projects folder…', () => { close(); void projectsFolderDialog(); }),
+    button('Folders & files…', () => { close(); void settingsDialog('folders'); }),
     button('Re-scan fonts', async () => { close(); fonts.list = await api.rescanFonts(); fonts.version++; store.emit('fonts'); store.toast(`${fonts.list.length} fonts found.`); }),
     button('Keyboard shortcuts', () => { close(); store.toast('V select · R rect · C circle · P polygon · L line · B curve · T text · H pan · Del delete · Ctrl+D duplicate · arrows nudge 1/16" (Shift 1/4") · Ctrl+Z/Y undo/redo · Ctrl+S save · F zoom to stock · Esc cancel'); }),
   );
   const close = () => menu.remove();
   document.body.append(menu);
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target as Node)) close(); }, { once: true }), 0);
-}
-
-async function projectsFolderDialog(): Promise<void> {
-  const info = await api.info();
-  const inp = h('input', { type: 'text', value: info.projectsDir }) as HTMLInputElement;
-  inp.addEventListener('keydown', (e) => e.stopPropagation());
-  const m = modal(
-    'Projects folder',
-    h(
-      'div',
-      {},
-      h('p', {}, 'Your projects, tool library, machines and G-code are kept in this folder:'),
-      inp,
-      h('p', { class: 'hint' }, 'To share designs between two computers, use a synced folder (for example OneDrive) and set the same folder on both. Restart CNC Studio after changing it.'),
-    ),
-    [
-      button('Cancel', () => m.close()),
-      button('Save', async () => {
-        try {
-          const r = await fetch('/api/settings', { method: 'PUT', body: JSON.stringify({ projectsDir: inp.value }) });
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error);
-          m.close();
-          store.toast(j.restartNeeded ? 'Saved. Close CNC Studio and start it again to use the new folder.' : 'Saved.');
-        } catch (e) {
-          store.toast((e as Error).message, 'error');
-        }
-      }, { class: 'primary' }),
-    ],
-  );
 }
 
 async function saveNow(): Promise<void> {
@@ -183,7 +157,12 @@ function bindKeys(): void {
     if (mod && k === 'c') { actions.copy(); return; }
     if (mod) return; // let Ctrl+V reach the paste handler
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); actions.deleteSelected(); return; }
-    if (e.key === 'Escape') { if (canvas.drawing) canvas.cancelShape(); else { store.select([]); store.setTool('select'); } return; }
+    if (e.key === 'Escape') {
+      if (canvas.drawing) canvas.cancelShape();
+      else if (store.state.view === '3d') store.setView('2d');
+      else { store.select([]); store.setTool('select'); }
+      return;
+    }
     if (e.key === 'Enter') { canvas.finishShape(); return; }
     const step = e.shiftKey ? 0.25 : 0.0625;
     const arrows: Record<string, [number, number]> = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, step], arrowdown: [0, -step] };
@@ -191,7 +170,10 @@ function bindKeys(): void {
     if (k === 'f') { canvas.fit(); return; }
     if (k === ']') { actions.order(true); return; }
     if (k === '[') { actions.order(false); return; }
-    if (tools[k] && !canvas.drawing) store.setTool(tools[k]);
+    if (tools[k] && !canvas.drawing) {
+      if (store.state.view !== '2d') store.setView('2d');
+      store.setTool(tools[k]);
+    }
   });
   window.addEventListener('paste', (e) => {
     if (isTyping(e) || document.querySelector('.modal-back')) return;
@@ -265,6 +247,7 @@ async function runSimulation(): Promise<void> {
 
 // ---------- start ----------
 async function start(): Promise<void> {
+  applyPrefs(canvas.options, await loadPrefs());
   buildTopBar();
   buildToolbar($('toolbar'));
   buildToolOptions($('tooloptions'), canvas);
@@ -287,6 +270,7 @@ async function start(): Promise<void> {
   buildStatusBar();
   bindKeys();
   bindFileWatch();
+  $('back2d').addEventListener('click', () => store.setView('2d'));
 
   store.subscribe((s, k) => {
     if (k === 'design' || k === 'file') {
@@ -302,6 +286,8 @@ async function start(): Promise<void> {
     if (k === 'view') {
       $('view2d').hidden = s.view !== '2d';
       $('view3d').hidden = s.view !== '3d';
+      $('back2d').hidden = s.view !== '3d';
+      $('hint3d').hidden = s.view !== '3d';
       if (s.view === '3d') view3d.update(s.design);
     }
     if (s.view === '3d' && (k === 'design' || k === 'fonts')) view3d.update(s.design);
@@ -329,6 +315,10 @@ async function start(): Promise<void> {
     store.load(createDesign('Untitled'), null);
     canvas.fit();
   }
+  // tell the launcher this window is still open
+  const beat = () => fetch('/api/ping').catch(() => {});
+  beat();
+  setInterval(beat, 5000);
   (window as any).cncStudio = { store, canvas, fonts, get camState() { return cam.state; } }; // handy for debugging & automated UI tests
 }
 

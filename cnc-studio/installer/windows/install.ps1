@@ -84,5 +84,6 @@ if (-not $ok) { Fail 'Setup did not finish. See the messages above.' }
 Write-Host ''
 $start = Read-Host 'Start CNC Studio now? [Y/n]'
 if ($start -eq '' -or $start -match '^[Yy]') {
-  Start-Process -FilePath $env:ComSpec -ArgumentList '/c', "`"$Dest\installer\windows\start.cmd`"" -WindowStyle Minimized
+  $node = (Get-Command node).Source
+  Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList ('"{0}\installer\windows\launch.vbs"' -f $Dest), ('"{0}"' -f $node)
 }
