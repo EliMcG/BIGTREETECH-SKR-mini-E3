@@ -19,7 +19,7 @@ Typical sign: create_project -> add_text / add_shape / add_border -> add_toolpat
 lettering, profile 'outside' for the cut-out with tabs, pocket, drill) -> run_checks -> preview -> export_gcode.
 Typical relief: shapes -> add_relief (round/angled/flat, add/subtract/merge) -> add_smoothing ->
 add_toolpath rough3d + finish3d. Always run_checks and look at preview before export_gcode.
-Everything you change appears live in the CNC Studio app if it is open.`;
+The user keeps pictures and SVG files in an image library (list_images): use import_svg for SVG, trace_image for pictures.\nEverything you change appears live in the CNC Studio app if it is open.`;
 
 export function buildServer(session = new StudioSession()): McpServer {
   const server = new McpServer({ name: 'cnc-studio', version: '1.0.0' }, { instructions: INTRO });
@@ -77,8 +77,15 @@ export function buildServer(session = new StudioSession()): McpServer {
   );
   server.registerTool(
     'trace_image',
-    { description: 'Trace a PNG/JPEG picture (file path on this computer, http(s) URL, or data: URL) into vector shapes, scaled to width inches.', inputSchema: { source: z.string(), width: z.number().positive(), threshold: z.number().min(1).max(255).optional().describe('default: automatic'), invert: z.boolean().optional().describe('trace the light parts'), smooth: z.boolean().optional(), detail: z.number().min(0.5).max(4).optional().describe('simplification in pixels, default 1'), keep_reference: z.boolean().optional(), ...xy } },
+    { description: 'Trace a PNG/JPEG picture into vector shapes, scaled to width inches. source = image-library name (see list_images), file path on this computer, http(s) URL, or data: URL. For SVG files use import_svg instead.', inputSchema: { source: z.string(), width: z.number().positive(), threshold: z.number().min(1).max(255).optional().describe('default: automatic'), invert: z.boolean().optional().describe('trace the light parts'), smooth: z.boolean().optional(), detail: z.number().min(0.5).max(4).optional().describe('simplification in pixels, default 1'), keep_reference: z.boolean().optional(), ...xy } },
     wrap((a: any) => session.traceImage(a)),
+  );
+  server.registerTool('list_images', { description: "The user's image library (pictures and SVG files kept on disk). The names can be used as `source` in trace_image, import_svg and add_heightmap.", inputSchema: {} }, wrap(() => session.listImages()));
+  server.registerTool('save_image', { description: 'Copy a picture or SVG (file path, URL or data URL) into the image library so it can be reused later.', inputSchema: { source: z.string(), name: z.string().optional() } }, wrap((a: any) => session.saveImage(a)));
+  server.registerTool(
+    'import_svg',
+    { description: 'Import an SVG as real editable shapes (curves stay curves; far better than trace_image for vector art). source = image-library name (see list_images), file path, URL or data URL. Text inside the SVG is not imported. Without width/height, a file with a real-world size keeps it (if it fits), otherwise it is fitted to 80% of the stock.', inputSchema: { source: z.string(), width: z.number().positive().optional(), height: z.number().positive().optional(), ...xy } },
+    wrap((a: any) => session.importSvg(a)),
   );
   server.registerTool('move_objects', { description: 'Move vectors by dx/dy, or so their combined box is centred on center_x/center_y.', inputSchema: { ids: z.array(z.string()), dx: z.number().optional(), dy: z.number().optional(), ...xy } }, wrap((a: any) => session.moveObjects(a)));
   server.registerTool('resize_object', { description: 'Resize a vector to width and/or height (keeps proportions if only one is given).', inputSchema: { id: z.string(), width: z.number().positive().optional(), height: z.number().positive().optional() } }, wrap((a: any) => session.resizeObject(a)));

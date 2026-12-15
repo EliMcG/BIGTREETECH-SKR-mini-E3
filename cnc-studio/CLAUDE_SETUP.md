@@ -28,8 +28,9 @@ Everything stays on your computer. Claude edits your project files through a sma
      2 inches tall, 'EST. 2026' in Oswald under it, a rounded border, V-carve the text with the
      60 degree bit and cut out a 16 by 8 rounded rectangle with tabs. Show me a preview and run the checks."*
    * *"Make the title a bit bigger and move it up half an inch."*
-   * *"Trace the picture C:\Users\me\Pictures\deer.png 6 inches wide and V-carve it."*
-     (Save pasted pictures to a file first and give Claude the path.)
+   * *"Import deer.svg from my image library 6 inches wide and V-carve it."* (Or give a file path such as
+     `C:\Users\me\Pictures\deer.png` and ask it to trace it. Pictures pasted into Claude can't be passed to
+     CNC Studio: add them to your image library with the 🖼 Images button first.)
    * *"Make a 3D relief: a domed star on a pillow oval, rough with the 1/4 flat and finish with the ball nose."*
    * *"Export the G-code."*
 3. Claude will ask to use each tool the first time. Click **Allow** (or "Always allow" for CNC Studio).
@@ -43,7 +44,8 @@ Everything stays on your computer. Claude edits your project files through a sma
 | Tool | What it does |
 |---|---|
 | `create_project`, `open_project`, `list_projects`, `get_project`, `set_stock` | projects and stock (the app switches to the project) |
-| `add_text`, `list_fonts`, `add_shape`, `add_border`, `trace_image` | design: text in your fonts, shapes, borders, picture tracing |
+| `add_text`, `list_fonts`, `add_shape`, `add_border`, `trace_image`, `import_svg` | design: text in your fonts, shapes, borders, picture tracing, SVG import (real curves) |
+| `list_images`, `save_image` | your image library: use a library file by name as the `source` of `import_svg`, `trace_image` or `add_heightmap` |
 | `move_objects`, `resize_object`, `update_object`, `delete_objects`, `undo` | editing |
 | `add_relief`, `add_heightmap`, `add_smoothing` | 3D relief modelling |
 | `list_tools`, `add_tool`, `list_machines`, `set_machine` | bits and machines |

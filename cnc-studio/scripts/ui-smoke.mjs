@@ -429,6 +429,83 @@ try {
   await page.keyboard.press('Escape');
   fs.rmSync(gdirPath, { recursive: true, force: true });
 
+  // ---------------- image library + SVG import ----------------
+  const ringPng = Buffer.from((await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 200; c.height = 200; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 200, 200); g.fillStyle = '#000'; g.beginPath(); g.arc(100, 100, 80, 0, 7); g.arc(100, 100, 40, 0, 7, true); g.fill('evenodd'); return c.toDataURL('image/png'); })).split(',')[1], 'base64');
+  const houseSvg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="3in" height="2in" viewBox="0 0 300 200"><path id="roof" d="M 20 100 L 150 10 L 280 100 Z"/><rect id="wall" x="50" y="100" width="200" height="90" rx="10"/><circle id="window" cx="150" cy="140" r="25" fill="none" stroke="black"/><text x="10" y="10">hi</text></svg>';
+  const libDir = path.join(projDir, 'images');
+  await page.getByRole('button', { name: '🖼 Images' }).click();
+  await page.waitForSelector('.lib-modal');
+  // the picture pasted and traced earlier in this run was kept automatically ("save a copy" is on by default)
+  await page.waitForSelector('.lib-card, .lib-empty');
+  const base0 = await page.locator('.lib-card').count();
+  check(base0 === 1 && fs.readdirSync(libDir).some((f) => /\.png$/.test(f)), `the earlier pasted picture was kept in the library automatically (${base0} picture)`);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: '+ Add pictures…' }).click()]);
+  await chooser.setFiles([{ name: 'ring.png', mimeType: 'image/png', buffer: ringPng }, { name: 'house.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(houseSvg) }]);
+  await page.waitForFunction((n) => document.querySelectorAll('.lib-card').length === n + 2, base0, { timeout: 10000 });
+  check(fs.existsSync(path.join(libDir, 'ring.png')) && fs.existsSync(path.join(libDir, 'house.svg')), 'added pictures are stored on disk in <projects>/images');
+  const thumbsOk = await page.evaluate(() => new Promise((res) => setTimeout(() => res([...document.querySelectorAll('.lib-thumb img')].every((i) => i.complete && i.naturalWidth > 0)), 800)));
+  check(thumbsOk, 'thumbnails of the PNG and the SVG both load');
+  await page.screenshot({ path: path.join(out, '17-image-library.png') });
+  // search
+  await page.locator('.lib-bar input[type=text]').fill('house');
+  check((await page.locator('.lib-card').count()) === 1, 'search narrows the library to matching pictures');
+  await page.locator('.lib-bar input[type=text]').fill('');
+  // SVG -> real vectors
+  await page.locator('.lib-card', { hasText: 'house.svg' }).click();
+  await page.locator('.lib-actions').getByRole('button', { name: 'Import as vectors…' }).click();
+  await page.waitForSelector('.modal .trace-preview');
+  const svgInfo = await page.locator('.modal .hint').first().textContent();
+  check(/3 shapes found/.test(svgInfo) && /3" × 2"/.test(svgInfo), `SVG import finds the 3 shapes and reads its 3" x 2" size: "${svgInfo.slice(0, 90)}…"`);
+  check(/text/.test(await page.locator('.modal .warn').allTextContents().then((a) => a.join(' '))), 'SVG import warns that text is not imported');
+  await page.screenshot({ path: path.join(out, '18-svg-import.png') });
+  const nBefore = (await S()).design.vectors.length;
+  await page.getByRole('button', { name: 'Import shapes' }).click();
+  st = await S();
+  const svgVecs = st.design.vectors.slice(nBefore);
+  const sb = await page.evaluate(() => window.cncStudio.canvas.selectionBBox());
+  // the drawing inside the 3" x 2" page spans x 20..280 and y 10..190 of 300 x 200 units = 2.6" x 1.8"
+  check(svgVecs.length === 3 && svgVecs.every((v) => v.type === 'path') && Math.abs(sb.maxX - sb.minX - 2.6) < 0.01 && Math.abs(sb.maxY - sb.minY - 1.8) < 0.01 && Math.abs((sb.minX + sb.maxX) / 2 - 7) < 0.01, `SVG imported as 3 curve shapes at the file's real size, 2.6" x 1.8", centred on the stock (${(sb.maxX - sb.minX).toFixed(3)} x ${(sb.maxY - sb.minY).toFixed(3)})`);
+  // picture -> trace
+  await page.getByRole('button', { name: '🖼 Images' }).click();
+  await page.locator('.lib-card', { hasText: 'ring.png' }).click();
+  await page.locator('.lib-actions').getByRole('button', { name: 'Trace to vectors…' }).click();
+  await page.waitForSelector('.modal .trace-preview');
+  check((await page.locator('.modal', { hasText: 'Save a copy in my image library' }).count()) === 0, 'tracing a picture that is already in the library does not offer to save it again');
+  const nB2 = (await S()).design.vectors.length;
+  await page.getByRole('button', { name: 'Add vectors' }).click();
+  check((await S()).design.vectors.length === nB2 + 1, 'library picture traced into 1 shape (ring with its hole)');
+  // reference picture, rename, delete
+  await page.getByRole('button', { name: '🖼 Images' }).click();
+  await page.locator('.lib-card', { hasText: 'ring.png' }).click();
+  const nImg = (await S()).design.images.length;
+  await page.locator('.lib-actions').getByRole('button', { name: 'Add as reference picture' }).click();
+  await page.waitForFunction((n) => window.cncStudio.store.state.design.images.length === n + 1, nImg, { timeout: 5000 }).catch(() => {});
+  check((await S()).design.images.length === nImg + 1, 'Add as reference picture puts it under the drawing');
+  await page.getByRole('button', { name: '🖼 Images' }).click();
+  await page.locator('.lib-card', { hasText: 'house.svg' }).click();
+  page.once('dialog', (d) => d.accept('castle'));
+  await page.locator('.lib-actions').getByRole('button', { name: 'Rename' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.lib-name')].some((e) => e.textContent === 'castle.svg'), null, { timeout: 5000 });
+  check(fs.existsSync(path.join(libDir, 'castle.svg')) && !fs.existsSync(path.join(libDir, 'house.svg')), 'renaming "castle" keeps the .svg extension');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('.lib-actions').getByRole('button', { name: 'Delete' }).click();
+  await page.waitForFunction((n) => document.querySelectorAll('.lib-card').length === n + 1, base0, { timeout: 5000 });
+  check(!fs.existsSync(path.join(libDir, 'castle.svg')), 'deleting removes the file from the computer');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  // toolbar "Import picture" with an SVG offers to keep a copy, and does by default
+  const [chooser2] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Import picture' }).click()]);
+  await chooser2.setFiles([{ name: 'badge.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>') }]);
+  await page.waitForSelector('.modal .trace-preview');
+  check(await page.locator('.modal input[type=checkbox]').last().isChecked(), 'Import picture with an SVG: "save a copy in my library" is ticked by default');
+  await page.getByRole('button', { name: 'Import shapes' }).click();
+  for (let i = 0; i < 50 && !fs.existsSync(path.join(libDir, 'badge.svg')); i++) await page.waitForTimeout(100);
+  check(fs.existsSync(path.join(libDir, 'badge.svg')), 'the imported SVG was also kept in the library');
+  // pasting SVG text (e.g. copied from Inkscape)
+  await page.evaluate(() => { const dt = new DataTransfer(); dt.setData('text/plain', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="5"/></svg>'); window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt })); });
+  await page.waitForSelector('.modal .trace-preview', { timeout: 5000 });
+  check(/1 shape found/.test(await page.locator('.modal .hint').first().textContent()), 'pasting SVG text opens the SVG import window');
+  await page.keyboard.press('Escape');
+
   check(errors.length === 0, `no browser errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) {
   failures++;

@@ -40,6 +40,23 @@ export function addSmoothComponent(): void {
   add(comp);
 }
 
+/** Add a grayscale picture as a height-map component (white = high). */
+export async function addHeightmapFromImage(img: HTMLImageElement, name: string): Promise<void> {
+  // keep files small: at most 1000 px on the long side, stored as PNG inside the design
+  const k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+  const cv = h('canvas', { width: Math.round(img.naturalWidth * k), height: Math.round(img.naturalHeight * k) }) as HTMLCanvasElement;
+  cv.getContext('2d')!.drawImage(img, 0, 0, cv.width, cv.height);
+  const s = store.state.design.stock;
+  const aspect = cv.height / cv.width;
+  const width = Math.min(s.width * 0.8, (s.height * 0.8) / aspect);
+  const comp: HeightmapComponent = {
+    id: newId('rc'), name: name.replace(/\.[^.]+$/, ''), type: 'heightmap', dataUrl: cv.toDataURL('image/png'),
+    x: (s.width - width) / 2, y: (s.height - width * aspect) / 2, width, height: width * aspect,
+    maxHeight: +Math.min(0.25, s.thickness / 2).toFixed(3), mode: store.state.design.components.length ? 'merge' : 'add',
+  };
+  add(comp);
+}
+
 export function importHeightmap(): void {
   const inp = h('input', { type: 'file', accept: 'image/*' }) as HTMLInputElement;
   inp.onchange = async () => {
@@ -48,19 +65,7 @@ export function importHeightmap(): void {
     const img = new Image();
     img.src = URL.createObjectURL(f);
     await img.decode();
-    // keep files small: at most 1000 px on the long side, stored as PNG inside the design
-    const k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
-    const cv = h('canvas', { width: Math.round(img.naturalWidth * k), height: Math.round(img.naturalHeight * k) }) as HTMLCanvasElement;
-    cv.getContext('2d')!.drawImage(img, 0, 0, cv.width, cv.height);
-    const s = store.state.design.stock;
-    const aspect = cv.height / cv.width;
-    const width = Math.min(s.width * 0.8, (s.height * 0.8) / aspect);
-    const comp: HeightmapComponent = {
-      id: newId('rc'), name: f.name.replace(/\.[^.]+$/, ''), type: 'heightmap', dataUrl: cv.toDataURL('image/png'),
-      x: (s.width - width) / 2, y: (s.height - width * aspect) / 2, width, height: width * aspect,
-      maxHeight: +Math.min(0.25, s.thickness / 2).toFixed(3), mode: store.state.design.components.length ? 'merge' : 'add',
-    };
-    add(comp);
+    await addHeightmapFromImage(img, f.name);
   };
   inp.click();
 }

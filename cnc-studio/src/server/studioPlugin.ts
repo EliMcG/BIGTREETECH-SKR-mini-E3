@@ -18,7 +18,7 @@ import type { Plugin, ViteDevServer } from 'vite';
 import chokidar from 'chokidar';
 import { FontRegistry } from './fontScan';
 import { spawn, spawnSync } from 'node:child_process';
-import { CONTROL_FILE, PROJECT_EXT, ProjectStore, gcodeOutputDir, projectsDirFromEnv, readConfig, readPrefs, validatePrefs, writeConfig, writePrefs } from './projectStore';
+import { CONTROL_FILE, IMAGE_MAX_BYTES, PROJECT_EXT, ProjectStore, gcodeOutputDir, libraryDir, libraryFile, listLibrary, projectsDirFromEnv, readConfig, readPrefs, sanitizeImageName, saveToLibrary, uniqueImageName, validatePrefs, writeConfig, writePrefs, IMAGE_EXT } from './projectStore';
 import { parseDesign } from '../core/design';
 import { validateTool } from '../core/tools';
 import { defaultMachines, validateMachine } from '../core/machine';
@@ -111,7 +111,7 @@ export function studioPlugin(): Plugin {
           if (url.pathname === '/api/info') return sendJson(res, 200, { projectsDir: store.dir, platform: process.platform, appRoot });
           if (url.pathname === '/api/settings' && req.method === 'GET') {
             const cfg = readConfig(appRoot);
-            return sendJson(res, 200, { projectsDir: store.dir, gcodeDir: cfg.gcodeDir ?? '', gcodeDirDefault: path.join(store.dir, '<project>-gcode'), fontsDir: path.join(store.dir, 'fonts'), appRoot, platform: process.platform, prefs: readPrefs(store.dir) });
+            return sendJson(res, 200, { projectsDir: store.dir, gcodeDir: cfg.gcodeDir ?? '', gcodeDirDefault: path.join(store.dir, '<project>-gcode'), fontsDir: path.join(store.dir, 'fonts'), imagesDir: libraryDir(store.dir), appRoot, platform: process.platform, prefs: readPrefs(store.dir) });
           }
           if (url.pathname === '/api/settings' && req.method === 'PUT') {
             const body = JSON.parse(await readBody(req));
@@ -145,7 +145,7 @@ export function studioPlugin(): Plugin {
           if (url.pathname === '/api/open-folder' && req.method === 'POST') {
             const body = JSON.parse(await readBody(req));
             const project = String(body.project ?? 'job').replace(/\.cnc\.json$/, '').replace(/[^\w.-]+/g, '-');
-            const dir = { projects: store.dir, gcode: gcodeOutputDir(appRoot, store.dir, project), fonts: path.join(store.dir, 'fonts'), app: appRoot }[String(body.which) as 'projects'];
+            const dir = { projects: store.dir, gcode: gcodeOutputDir(appRoot, store.dir, project), fonts: path.join(store.dir, 'fonts'), images: libraryDir(store.dir), app: appRoot }[String(body.which) as 'projects'];
             if (!dir) return sendJson(res, 400, { error: 'unknown folder' });
             fs.mkdirSync(dir, { recursive: true });
             const [cmd, args] = process.platform === 'win32' ? ['explorer.exe', [dir]] : process.platform === 'darwin' ? ['open', [dir]] : ['xdg-open', [dir]];
@@ -155,6 +155,45 @@ export function studioPlugin(): Plugin {
               /* no file manager available */
             }
             return sendJson(res, 200, { ok: true, path: dir });
+          }
+          if (url.pathname === '/api/library' && req.method === 'GET') return sendJson(res, 200, listLibrary(store.dir));
+          if (url.pathname === '/api/library/file') {
+            const name = url.searchParams.get('name') ?? '';
+            if (req.method === 'GET') {
+              const f = libraryFile(store.dir, name);
+              if (!f) return sendJson(res, 404, { error: 'No such picture in the library.' });
+              const ext = path.extname(f).toLowerCase().slice(1);
+              res.setHeader('Content-Type', { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' }[ext] ?? 'application/octet-stream');
+              // an SVG opened directly must never be able to run scripts on this address
+              res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              res.setHeader('Cache-Control', 'no-cache');
+              return res.end(fs.readFileSync(f));
+            }
+            if (req.method === 'PUT') {
+              const chunks: Buffer[] = [];
+              let size = 0;
+              for await (const c of req) { size += (c as Buffer).length; if (size > IMAGE_MAX_BYTES) return sendJson(res, 400, { error: 'That picture is too big (30 MB limit).' }); chunks.push(c as Buffer); }
+              return sendJson(res, 200, { ok: true, name: saveToLibrary(store.dir, name, Buffer.concat(chunks), url.searchParams.get('overwrite') === '1') });
+            }
+            if (req.method === 'DELETE') {
+              const f = libraryFile(store.dir, name);
+              if (!f) return sendJson(res, 404, { error: 'No such picture in the library.' });
+              fs.unlinkSync(f);
+              return sendJson(res, 200, { ok: true });
+            }
+          }
+          if (url.pathname === '/api/library/rename' && req.method === 'POST') {
+            const body = JSON.parse(await readBody(req));
+            const from = libraryFile(store.dir, String(body.from ?? ''));
+            if (!from) return sendJson(res, 404, { error: 'No such picture in the library.' });
+            let to = sanitizeImageName(String(body.to ?? ''));
+            if (!IMAGE_EXT.test(to)) to += path.extname(from); // typing "logo" keeps ".png"
+            if (!to || !IMAGE_EXT.test(to)) return sendJson(res, 400, { error: 'Please give a file name.' });
+            const dir = libraryDir(store.dir);
+            if (to.toLowerCase() !== path.basename(from).toLowerCase()) to = uniqueImageName(dir, to);
+            fs.renameSync(from, path.join(dir, to));
+            return sendJson(res, 200, { ok: true, name: to });
           }
           if (url.pathname === '/api/claude/status') {
             const r = spawnSync(process.execPath, [path.join(appRoot, 'scripts', 'setup-claude.mjs'), '--status'], { encoding: 'utf8' });

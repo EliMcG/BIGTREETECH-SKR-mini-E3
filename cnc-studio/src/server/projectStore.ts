@@ -144,3 +144,65 @@ export function projectsDirFromEnv(appRoot: string): string {
 
 /** File the MCP server writes to ask the open app to switch projects. */
 export const CONTROL_FILE = '.studio-control.json';
+
+// ---------------- image library ----------------
+
+/** Picture formats the library accepts. */
+export const IMAGE_EXT = /\.(png|jpe?g|gif|bmp|webp|svg)$/i;
+export const IMAGE_MAX_BYTES = 30 * 1024 * 1024;
+
+/** The image library lives inside the projects folder, so a shared (OneDrive) folder shares it too. */
+export function libraryDir(projectsDir: string): string {
+  return path.join(projectsDir, 'images');
+}
+
+/** A safe plain file name for the library (no folders, no odd characters). */
+export function sanitizeImageName(name: string): string {
+  const base = path.basename(String(name).replace(/\\/g, '/')).replace(/[^\w.() \-]+/g, '_').replace(/^\.+/, '').trim();
+  return base;
+}
+
+/** "logo.png" -> "logo (2).png" if it already exists. */
+export function uniqueImageName(dir: string, name: string): string {
+  if (!fs.existsSync(path.join(dir, name))) return name;
+  const ext = path.extname(name), stem = name.slice(0, name.length - ext.length);
+  for (let i = 2; i < 1000; i++) {
+    const n = `${stem} (${i})${ext}`;
+    if (!fs.existsSync(path.join(dir, n))) return n;
+  }
+  return `${stem}-${Date.now()}${ext}`;
+}
+
+export function listLibrary(projectsDir: string): { name: string; size: number; mtime: number }[] {
+  const dir = libraryDir(projectsDir);
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((f) => !f.startsWith('.') && IMAGE_EXT.test(f))
+    .map((f) => {
+      const st = fs.statSync(path.join(dir, f));
+      return { name: f, size: st.size, mtime: st.mtimeMs };
+    })
+    .filter((f) => f.size > 0)
+    .sort((a, b) => b.mtime - a.mtime);
+}
+
+/** Save bytes into the library; returns the final (possibly renamed) file name. */
+export function saveToLibrary(projectsDir: string, name: string, bytes: Buffer, overwrite = false): string {
+  const clean = sanitizeImageName(name);
+  if (!IMAGE_EXT.test(clean)) throw new Error('Pictures must be .png, .jpg, .jpeg, .gif, .bmp, .webp or .svg files.');
+  if (bytes.length === 0) throw new Error('That file is empty.');
+  if (bytes.length > IMAGE_MAX_BYTES) throw new Error('That picture is too big (30 MB limit).');
+  const dir = libraryDir(projectsDir);
+  fs.mkdirSync(dir, { recursive: true });
+  const final = overwrite ? clean : uniqueImageName(dir, clean);
+  fs.writeFileSync(path.join(dir, final), bytes);
+  return final;
+}
+
+/** Full path of a library file, only if the name is a plain name of an existing picture. */
+export function libraryFile(projectsDir: string, name: string): string | null {
+  if (!name || name !== path.basename(name) || name.startsWith('.') || !IMAGE_EXT.test(name)) return null;
+  const f = path.join(libraryDir(projectsDir), name);
+  return fs.existsSync(f) ? f : null;
+}
